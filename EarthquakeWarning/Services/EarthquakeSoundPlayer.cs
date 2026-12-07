@@ -4,8 +4,8 @@ using NAudio.Wave;
 namespace EarthquakeWarning.Services;
 
 /// <summary>
-/// 预警提示音播放器：循环播放插件内置的警报音。
-/// 重复调用 <see cref="Start"/> 不会叠加播放，停止后可在下一次预警重新开始。
+/// 预警提示音播放器：每个地震事件只播放一次插件内置的警报音。
+/// 重复调用 <see cref="Start"/> 时如果上一次仍在播放则忽略。
 /// </summary>
 internal static class EarthquakeSoundPlayer
 {
@@ -13,7 +13,7 @@ internal static class EarthquakeSoundPlayer
 
     private static readonly object SyncRoot = new();
     private static WaveOutEvent? _output;
-    private static LoopStream? _loopStream;
+    private static WaveStream? _reader;
     private static bool _unavailable;
 
     static EarthquakeSoundPlayer()
@@ -23,15 +23,27 @@ internal static class EarthquakeSoundPlayer
     }
 
     /// <summary>
-    /// 开始循环播放提示音。已经在播放时直接返回。
+    /// 开始播放提示音。如果上一次还在播放则忽略；播放结束后可再次开始。
     /// </summary>
     public static void Start()
     {
         lock (SyncRoot)
         {
-            if (_unavailable || _output is not null)
+            if (_unavailable)
             {
                 return;
+            }
+
+            if (_output is not null)
+            {
+                if (_output.PlaybackState != PlaybackState.Stopped)
+                {
+                    // 正在播放，忽略重复请求
+                    return;
+                }
+
+                // 上一次已经播完，先释放旧设备再重新开始
+                DisposeResources();
             }
 
             try
@@ -45,12 +57,12 @@ internal static class EarthquakeSoundPlayer
 
                 // 嵌入资源是可寻址流，Media Foundation 可以直接解码其中的 MP3。
                 var reader = new StreamMediaFoundationReader(stream);
-                var loop = new LoopStream(reader);
                 var output = new WaveOutEvent();
-                output.Init(loop);
+                output.PlaybackStopped += OnPlaybackStopped;
+                output.Init(reader);
                 output.Play();
 
-                _loopStream = loop;
+                _reader = reader;
                 _output = output;
                 Debug.WriteLine("[地震预警] 提示音开始播放");
             }
@@ -91,57 +103,42 @@ internal static class EarthquakeSoundPlayer
         }
     }
 
-    private static void DisposeResources()
+    private static void OnPlaybackStopped(object? sender, StoppedEventArgs e)
     {
-        _output?.Dispose();
-        _loopStream?.Dispose();
-        _output = null;
-        _loopStream = null;
+        if (sender is not WaveOutEvent output)
+        {
+            return;
+        }
+
+        // 该回调运行在音频线程上，而 Stop() 可能正持有 SyncRoot 等待音频线程，
+        // 因此不能在回调里直接加锁，改为在线程池里异步清理。
+        ThreadPool.QueueUserWorkItem(_ => ReleaseIfCurrent(output));
     }
 
-    /// <summary>
-    /// 循环包装流：播放到末尾时回到开头，供预警期间持续播放。
-    /// </summary>
-    private sealed class LoopStream : WaveStream
+    private static void ReleaseIfCurrent(WaveOutEvent output)
     {
-        private readonly WaveStream _source;
-
-        public LoopStream(WaveStream source)
+        lock (SyncRoot)
         {
-            _source = source;
-        }
-
-        public override WaveFormat WaveFormat => _source.WaveFormat;
-
-        public override long Length => _source.Length;
-
-        public override long Position
-        {
-            get => _source.Position;
-            set => _source.Position = value;
-        }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            var read = _source.Read(buffer, offset, count);
-            if (read == 0)
+            if (!ReferenceEquals(_output, output))
             {
-                // 到达音频末尾，回到开头继续循环。
-                _source.Position = 0;
-                read = _source.Read(buffer, offset, count);
+                return;
             }
 
-            return read;
+            DisposeResources();
+            Debug.WriteLine("[地震预警] 提示音播放结束");
         }
+    }
 
-        protected override void Dispose(bool disposing)
+    private static void DisposeResources()
+    {
+        if (_output is not null)
         {
-            if (disposing)
-            {
-                _source.Dispose();
-            }
-
-            base.Dispose(disposing);
+            _output.PlaybackStopped -= OnPlaybackStopped;
         }
+
+        _output?.Dispose();
+        _reader?.Dispose();
+        _output = null;
+        _reader = null;
     }
 }

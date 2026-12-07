@@ -42,6 +42,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private string? _lastActionEventId;
     private string? _lastSpeechEventId;
     private string? _lastShownEventId;
+    private string? _lastSoundEventId;
     private CancellationTokenSource _countdownSpeechCts = new();
 
     private async Task DataMonitor()
@@ -63,6 +64,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 var obj = sharedInfo.Snapshot();
                 if (string.IsNullOrWhiteSpace(obj.Id))
                 {
+                    _lastSoundEventId = null;
                     EarthquakeSoundPlayer.Stop();
                     continue;
                 }
@@ -108,9 +110,11 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     continue;
                 }
 
-                // 提示音跟随通知阈值，预警弹窗时开始循环播放。
-                if (Settings.IsSoundEnabled && notificationShouldTrigger)
+                // 提示音跟随通知阈值，同一地震事件只响一次。
+                var soundKey = string.IsNullOrWhiteSpace(obj.EventId) ? obj.Id : obj.EventId;
+                if (Settings.IsSoundEnabled && notificationShouldTrigger && soundKey != _lastSoundEventId)
                 {
+                    _lastSoundEventId = soundKey;
                     EarthquakeSoundPlayer.Start();
                 }
 
