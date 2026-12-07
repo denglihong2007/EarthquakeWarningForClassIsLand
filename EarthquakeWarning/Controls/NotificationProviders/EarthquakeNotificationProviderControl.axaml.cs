@@ -22,9 +22,9 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
         get
         {
             double distance = HuaniaEarthQuakeCalculator.GetDistance(Latitude, Longitude, EarthquakeInfo.Latitude, EarthquakeInfo.Longitude);
-            return HuaniaEarthQuakeCalculator
-                .GetIntensity(EarthquakeInfo.Magnitude, distance, EarthquakeInfo.Depth, EarthquakeInfo.Longitude)
-                .ToString("F1");
+            var intensity = HuaniaEarthQuakeCalculator
+                .GetIntensity(EarthquakeInfo.Magnitude, distance, EarthquakeInfo.Depth, EarthquakeInfo.Longitude);
+            return double.IsFinite(intensity) ? intensity.ToString("F1") : "0.0";
         }
     }
 
@@ -33,14 +33,29 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
     {
         get 
         {
+            // 控制控件可能比 EarthquakeInfo 数据存活更久（例如演练结束后恢复旧数据），
+            // 时间无效时必须安全退化为 0，不能抛异常导致绑定中断。
+            if (!EarthquakeTime.TryParse(EarthquakeInfo.ShockTime, out var shockTime))
+            {
+                return TimeSpan.Zero;
+            }
+
             double distance = HuaniaEarthQuakeCalculator.GetDistance(Latitude, Longitude, EarthquakeInfo.Latitude, EarthquakeInfo.Longitude);
             double depth = EarthquakeInfo.Depth is > 0 ? EarthquakeInfo.Depth.Value : 10.0;
             double expectTime = HuaniaEarthQuakeCalculator.GetCountDownSeconds(depth, distance);
-            DateTime pWaveArriveTime = EarthquakeTime.Parse(EarthquakeInfo.ShockTime).AddSeconds(expectTime);
-            TimeSpan timeDifference = pWaveArriveTime - DateTime.Now;
-            return timeDifference;
+            var timeDifference = shockTime.AddSeconds(expectTime) - DateTime.Now;
+            // 已到达或数据异常时显示 0，避免出现负数秒。
+            return timeDifference < TimeSpan.Zero ? TimeSpan.Zero : timeDifference;
         }
         set { }
+    }
+
+    /// <summary>
+    /// 供 XAML 运行时加载器使用的无参构造函数（设计器预览等场景）。
+    /// 实际预警弹窗由 <see cref="EarthquakeNotificationProvider"/> 传入实时数据构造。
+    /// </summary>
+    public EarthquakeNotificationProviderControl() : this(new EarthquakeInfo(), 0, 0)
+    {
     }
 
     public EarthquakeNotificationProviderControl(EarthquakeInfo earthquakeInfo, double latitude,double longitude)

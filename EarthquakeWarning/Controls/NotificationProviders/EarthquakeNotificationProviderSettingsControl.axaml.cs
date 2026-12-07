@@ -18,6 +18,8 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
     private async void btnExample_Click(object sender, RoutedEventArgs e)
     {
         EarthquakeInfo? buffer = null;
+        // 每次演练使用独立事件 ID，确保能重新触发语音和音量增强。
+        var drillEventId = $"example-event-{Guid.NewGuid():N}";
         btnExample.IsEnabled = false;
         try
         {
@@ -26,8 +28,6 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
             Settings.IsDrillMode = true;
 
             DateTime startTime = DateTime.Now;
-            // 每次演练使用独立事件 ID，确保能重新触发语音和音量增强。
-            var drillEventId = $"example-event-{Guid.NewGuid():N}";
             for (int i = 0; i < 6; i++)
             {
                 Settings.EarthquakeInfo.UpdateFrom(new EarthquakeInfo
@@ -54,9 +54,12 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
         }
         finally
         {
-            if (buffer is not null)
+            // 只有当前仍是本次演练数据时才恢复；如果演练期间收到了真实预警，
+            // 恢复旧快照会覆盖掉真实数据，因此必须跳过。
+            var current = Settings.EarthquakeInfo;
+            if (buffer is not null && current is not null && current.EventId == drillEventId)
             {
-                Settings.EarthquakeInfo.UpdateFrom(buffer);
+                current.UpdateFrom(buffer);
             }
             Settings.IsDrillMode = false;
             btnExample.IsEnabled = true;

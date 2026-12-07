@@ -51,7 +51,15 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             try
             {
                 await Task.Delay(500);
-                var obj = Settings.EarthquakeInfo;
+                // 设置对象可能被反序列化为 null，先做防御。
+                var sharedInfo = Settings.EarthquakeInfo;
+                if (sharedInfo is null)
+                {
+                    continue;
+                }
+
+                // 后台线程读取共享数据时必须用快照，避免读到更新到一半的字段。
+                var obj = sharedInfo.Snapshot();
                 if (string.IsNullOrWhiteSpace(obj.Id)) continue;
                 double distance = HuaniaEarthQuakeCalculator.GetDistance(Settings.Latitude, Settings.Longitude, obj.Latitude, obj.Longitude);
                 double localIntensity = HuaniaEarthQuakeCalculator.GetIntensity(obj.Magnitude, distance, obj.Depth, obj.Longitude);
@@ -69,8 +77,14 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     continue;
                 }
 
+                // 时间无效时跳过本次循环，避免每 500 ms 抛异常刷日志。
+                if (!EarthquakeTime.TryParse(obj.ShockTime, out var shockTime))
+                {
+                    continue;
+                }
+
                 double expectTime = HuaniaEarthQuakeCalculator.GetCountDownSeconds(depthKm, distance);
-                DateTime pWaveArriveTime = EarthquakeTime.Parse(obj.ShockTime).AddSeconds(expectTime);
+                DateTime pWaveArriveTime = shockTime.AddSeconds(expectTime);
                 if (DateTime.Now >= pWaveArriveTime)
                 {
                     continue;
@@ -128,7 +142,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         }
     }
 
-    private async Task ExecuteConfiguredActionsAsync()
+    private Task ExecuteConfiguredActionsAsync()
     {
         var errors = new List<string>();
         var executedActions = new List<string>();
@@ -160,12 +174,16 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         {
             SetActionStatus("未启用 CMD 命令");
         }
+
+        return Task.CompletedTask;
     }
 
     private void StartCountdownSpeech(DateTime arriveTime)
     {
-        _countdownSpeechCts.Cancel();
-        _countdownSpeechCts = new CancellationTokenSource();
+        // 取消并释放上一个倒计时，避免每收到一次预警就泄漏一个 CTS。
+        var previous = Interlocked.Exchange(ref _countdownSpeechCts, new CancellationTokenSource());
+        previous.Cancel();
+        previous.Dispose();
         _ = SpeakCountdownAsync(arriveTime, _countdownSpeechCts.Token);
     }
 
@@ -194,6 +212,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 {
                     boostAttempted = true;
                     volumeBoost = SystemVolumeBoost.Acquire();
+                    if (volumeBoost is null)
+                    {
+                        Debug.WriteLine("音量增强失败，继续使用当前音量");
+                    }
                 }
 
                 var inFinalCountdown = remaining <= SpeechCountdownStartSeconds;
@@ -271,6 +293,8 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         catch (Exception ex)
         {
             Debug.WriteLine($"显示地震预警失败: {ex}");
+            // 显示失败时不要占用去重标记，允许下一轮监测重试。
+            _lastShownEventId = null;
         }
         finally
         {
@@ -280,6 +304,12 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
     private async Task ShowNotificationAsync(double expectTime, double localIntensity)
     {
+        var earthquakeInfo = Settings.EarthquakeInfo;
+        if (earthquakeInfo is null)
+        {
+            return;
+        }
+
         var mask = NotificationContent.CreateTwoIconsMask("地震预警", "\uEF5D", "\uED35");
         mask.Duration = TimeSpan.FromSeconds(3);
         mask.Color = new SolidColorBrush(IntensityToColorConverter.GetColor(localIntensity));
@@ -288,7 +318,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             MaskContent = mask,
             OverlayContent = new NotificationContent()
             {
-                Content = new EarthquakeNotificationProviderControl(Settings.EarthquakeInfo, Settings.Latitude, Settings.Longitude),
+                Content = new EarthquakeNotificationProviderControl(earthquakeInfo, Settings.Latitude, Settings.Longitude),
                 // 至少保留 1 秒，避免临近到达时出现负时长。
                 Duration = TimeSpan.FromSeconds(Math.Max(1.0, expectTime - 3.0)),
             }
@@ -321,19 +351,21 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 }
 
                 var record = result.Data?.OrderByDescending(item => item.UpdateAt).FirstOrDefault();
-                if (record is not null && record.EventId != 0)
+                var earthquakeInfo = Settings.EarthquakeInfo;
+                if (record is not null && record.EventId != 0 && earthquakeInfo is not null)
                 {
                     var miuiKey = $"{record.EventId}:{record.Update}";
                     if (miuiKey != _lastMiuiKey)
                     {
                         _lastMiuiKey = miuiKey;
                         var info = record.ToEarthquakeInfo();
-                        Dispatcher.UIThread.Post(() => Settings.EarthquakeInfo.UpdateFrom(info));
+                        Dispatcher.UIThread.Post(() => earthquakeInfo.UpdateFrom(info));
                     }
-
-                    var serverInfo = $"上一次数据更新：{EarthquakeTime.Format(DateTime.Now)}";
-                    Dispatcher.UIThread.Post(() => Settings.ServerInfo = serverInfo);
                 }
+
+                // 无论当前有没有地震事件，只要请求成功就刷新服务状态时间。
+                var serverInfo = $"上一次数据更新：{EarthquakeTime.Format(DateTime.Now)}";
+                Dispatcher.UIThread.Post(() => Settings.ServerInfo = serverInfo);
 
                 await Task.Delay(PollIntervalMs);
             }
