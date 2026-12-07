@@ -16,6 +16,8 @@ public partial class EarthquakeNotificationSettings : ObservableRecipient
     [ObservableProperty]
     private double _speechThreshold = 2.0;
     [ObservableProperty]
+    private bool _isSoundEnabled = true;
+    [ObservableProperty]
     private string _info = "";
     [ObservableProperty]
     private EarthquakeInfo earthquakeInfo = new();

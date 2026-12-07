@@ -113,6 +113,17 @@
                 </ui:SettingsExpanderItem>
             </ui:SettingsExpander>
 
+            <ui:SettingsExpander Header="预警提示音"
+                                 Margin="0"
+                                 IconSource="Bell"
+                                 Description="预警触发时循环播放警报音，最后 10 秒自动停止（给语音播报让路）">
+                <ui:SettingsExpanderItem Content="启用提示音">
+                    <ui:SettingsExpanderItem.Footer>
+                        <ToggleSwitch IsChecked="{Binding Settings.IsSoundEnabled}" />
+                    </ui:SettingsExpanderItem.Footer>
+                </ui:SettingsExpanderItem>
+            </ui:SettingsExpander>
+
             <ui:SettingsExpander Header="预警动作"
                                  Margin="0"
                                  IconSource="Code"

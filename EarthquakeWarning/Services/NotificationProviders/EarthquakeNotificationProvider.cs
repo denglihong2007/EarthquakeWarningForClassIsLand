@@ -55,12 +55,25 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 var sharedInfo = Settings.EarthquakeInfo;
                 if (sharedInfo is null)
                 {
+                    EarthquakeSoundPlayer.Stop();
                     continue;
                 }
 
                 // 后台线程读取共享数据时必须用快照，避免读到更新到一半的字段。
                 var obj = sharedInfo.Snapshot();
-                if (string.IsNullOrWhiteSpace(obj.Id)) continue;
+                if (string.IsNullOrWhiteSpace(obj.Id))
+                {
+                    EarthquakeSoundPlayer.Stop();
+                    continue;
+                }
+
+                // 时间无效时跳过本次循环，同时停止可能仍在播放的提示音。
+                if (!EarthquakeTime.TryParse(obj.ShockTime, out var shockTime))
+                {
+                    EarthquakeSoundPlayer.Stop();
+                    continue;
+                }
+
                 double distance = HuaniaEarthQuakeCalculator.GetDistance(Settings.Latitude, Settings.Longitude, obj.Latitude, obj.Longitude);
                 double localIntensity = HuaniaEarthQuakeCalculator.GetIntensity(obj.Magnitude, distance, obj.Depth, obj.Longitude);
                 // 深度缺失或为 0 时按 10 km 处理，与烈度估算保持一致。
@@ -70,6 +83,24 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 // 设置项绑定在 UI 线程，避免后台线程直接触发属性变更。
                 Dispatcher.UIThread.Post(() => Settings.Info = info);
 
+                double expectTime = HuaniaEarthQuakeCalculator.GetCountDownSeconds(depthKm, distance);
+                DateTime pWaveArriveTime = shockTime.AddSeconds(expectTime);
+                var remainingSeconds = (pWaveArriveTime - DateTime.Now).TotalSeconds;
+
+                if (remainingSeconds <= 0)
+                {
+                    // 地震波已经到达，停止提示音。
+                    EarthquakeSoundPlayer.Stop();
+                    continue;
+                }
+
+                // 提示音在最后 10 秒停止，给逐秒语音播报让路；语音关闭时一直响到到达。
+                var soundStopSeconds = Settings.IsSpeechEnabled ? SpeechCountdownStartSeconds : 0.0;
+                if (!Settings.IsSoundEnabled || remainingSeconds <= soundStopSeconds)
+                {
+                    EarthquakeSoundPlayer.Stop();
+                }
+
                 var speechShouldTrigger = Settings.IsSpeechEnabled && localIntensity > Settings.SpeechThreshold;
                 var notificationShouldTrigger = localIntensity > Settings.Threshold;
                 if (!speechShouldTrigger && !notificationShouldTrigger)
@@ -77,17 +108,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     continue;
                 }
 
-                // 时间无效时跳过本次循环，避免每 500 ms 抛异常刷日志。
-                if (!EarthquakeTime.TryParse(obj.ShockTime, out var shockTime))
+                // 提示音跟随通知阈值，预警弹窗时开始循环播放。
+                if (Settings.IsSoundEnabled && notificationShouldTrigger)
                 {
-                    continue;
-                }
-
-                double expectTime = HuaniaEarthQuakeCalculator.GetCountDownSeconds(depthKm, distance);
-                DateTime pWaveArriveTime = shockTime.AddSeconds(expectTime);
-                if (DateTime.Now >= pWaveArriveTime)
-                {
-                    continue;
+                    EarthquakeSoundPlayer.Start();
                 }
 
                 // 语音播报使用独立的开关和阈值，与通知阈值互不影响。
