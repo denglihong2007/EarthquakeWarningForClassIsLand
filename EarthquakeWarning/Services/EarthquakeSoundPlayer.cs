@@ -25,13 +25,15 @@ internal static class EarthquakeSoundPlayer
     /// <summary>
     /// 开始播放提示音。如果上一次还在播放则忽略；播放结束后可再次开始。
     /// </summary>
-    public static void Start()
+    /// <returns>返回 true 表示确实开始了播放；返回 false 表示本次未播放，
+    /// 调用方不应把事件标记为「已播放」，否则该事件将永远失去播放机会。</returns>
+    public static bool Start()
     {
         lock (SyncRoot)
         {
             if (_unavailable)
             {
-                return;
+                return false;
             }
 
             if (_output is not null)
@@ -39,7 +41,7 @@ internal static class EarthquakeSoundPlayer
                 if (_output.PlaybackState != PlaybackState.Stopped)
                 {
                     // 正在播放，忽略重复请求
-                    return;
+                    return false;
                 }
 
                 // 上一次已经播完，先释放旧设备再重新开始
@@ -65,12 +67,14 @@ internal static class EarthquakeSoundPlayer
                 _reader = reader;
                 _output = output;
                 Debug.WriteLine("[地震预警] 提示音开始播放");
+                return true;
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[地震预警] 提示音播放失败: {ex}");
                 _unavailable = true;
                 DisposeResources();
+                return false;
             }
         }
     }

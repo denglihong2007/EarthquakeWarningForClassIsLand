@@ -96,26 +96,36 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     continue;
                 }
 
-                // 提示音在最后 10 秒停止，给逐秒语音播报让路；语音关闭时一直响到到达。
-                var soundStopSeconds = Settings.IsSpeechEnabled ? SpeechCountdownStartSeconds : 0.0;
-                if (!Settings.IsSoundEnabled || remainingSeconds <= soundStopSeconds)
+                var speechShouldTrigger = Settings.IsSpeechEnabled && localIntensity > Settings.SpeechThreshold;
+                var notificationShouldTrigger = localIntensity > Settings.Threshold;
+
+                // 提示音跟随通知阈值，同一地震事件只响一次。
+                var soundKey = string.IsNullOrWhiteSpace(obj.EventId) ? obj.Id : obj.EventId;
+                if (!Settings.IsSoundEnabled)
+                {
+                    // 关闭提示音时清空去重标记，用户重新打开后当前事件还能再响一次。
+                    _lastSoundEventId = null;
+                    EarthquakeSoundPlayer.Stop();
+                }
+                else if (notificationShouldTrigger && soundKey != _lastSoundEventId)
+                {
+                    // 只有确实开始播放才记录去重状态，否则本次播放失败会让该事件永远响不了。
+                    if (EarthquakeSoundPlayer.Start())
+                    {
+                        _lastSoundEventId = soundKey;
+                    }
+                }
+
+                // 只有确实要播报语音时才需要为语音让路；否则提示音一直响到地震波到达。
+                var soundStopSeconds = speechShouldTrigger ? SpeechCountdownStartSeconds : 0.0;
+                if (remainingSeconds <= soundStopSeconds)
                 {
                     EarthquakeSoundPlayer.Stop();
                 }
 
-                var speechShouldTrigger = Settings.IsSpeechEnabled && localIntensity > Settings.SpeechThreshold;
-                var notificationShouldTrigger = localIntensity > Settings.Threshold;
                 if (!speechShouldTrigger && !notificationShouldTrigger)
                 {
                     continue;
-                }
-
-                // 提示音跟随通知阈值，同一地震事件只响一次。
-                var soundKey = string.IsNullOrWhiteSpace(obj.EventId) ? obj.Id : obj.EventId;
-                if (Settings.IsSoundEnabled && notificationShouldTrigger && soundKey != _lastSoundEventId)
-                {
-                    _lastSoundEventId = soundKey;
-                    EarthquakeSoundPlayer.Start();
                 }
 
                 // 语音播报使用独立的开关和阈值，与通知阈值互不影响。
