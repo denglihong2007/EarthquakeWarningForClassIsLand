@@ -10,6 +10,7 @@ using EarthquakeWarning.Controls.NotificationProviders;
 using EarthquakeWarning.Converters;
 using EarthquakeWarning.Models;
 using EarthquakeWarning.Services;
+using Microsoft.Extensions.Hosting;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -18,7 +19,7 @@ using System.Net.Http;
 namespace EarthquakeWarning.Services.NotificationProviders;
 
 [NotificationProviderInfo("B27C0AF3-C917-44DE-A61D-8010C3F3FB92", "地震预警", "\uEF5C", "在地震发生时，根据用户设置发出地震预警")]
-public class EarthquakeNotificationProvider : NotificationProviderBase<EarthquakeNotificationSettings>
+public class EarthquakeNotificationProvider : NotificationProviderBase<EarthquakeNotificationSettings>, IHostedService
 {
     private const int PollIntervalMs = 1000;
     private const int ReconnectDelayMs = 5000;
@@ -31,11 +32,9 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         Timeout = TimeSpan.FromSeconds(10),
     };
 
-    public EarthquakeNotificationProvider()
-    {
-        Task.Run(EewMonitor);
-        Task.Run(DataMonitor);
-    }
+    private CancellationTokenSource? _monitorCts;
+    private Task? _dataMonitorTask;
+    private Task? _eewMonitorTask;
 
     private volatile bool _showing = false;
     private string? _lastMiuiKey;
@@ -45,13 +44,73 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private string? _lastSoundEventId;
     private CancellationTokenSource _countdownSpeechCts = new();
 
-    private async Task DataMonitor()
+    /// <summary>
+    /// 监测循环由宿主服务管理，插件停用或重载时会真正停止，
+    /// 避免构造函数里 Task.Run 留下的后台任务继续运行。
+    /// </summary>
+    public new async Task StartAsync(CancellationToken cancellationToken)
     {
-        while (true)
+        await base.StartAsync(cancellationToken);
+
+        _monitorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _dataMonitorTask = Task.Run(() => DataMonitor(_monitorCts.Token), _monitorCts.Token);
+        _eewMonitorTask = Task.Run(() => EewMonitor(_monitorCts.Token), _monitorCts.Token);
+    }
+
+    public new async Task StopAsync(CancellationToken cancellationToken)
+    {
+        // 停止监测循环
+        var cts = Interlocked.Exchange(ref _monitorCts, null);
+        if (cts is not null)
         {
             try
             {
-                await Task.Delay(500);
+                await cts.CancelAsync();
+                cts.Dispose();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 已被释放，忽略
+            }
+        }
+
+        // 等待两个监测任务退出，最多等待 3 秒
+        await WaitForTaskAsync(_dataMonitorTask);
+        await WaitForTaskAsync(_eewMonitorTask);
+        _dataMonitorTask = null;
+        _eewMonitorTask = null;
+
+        // 停止提示音与倒计时语音
+        EarthquakeSoundPlayer.Stop();
+        _countdownSpeechCts.Cancel();
+
+        await base.StopAsync(cancellationToken);
+    }
+
+    private static async Task WaitForTaskAsync(Task? task)
+    {
+        if (task is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        catch (Exception)
+        {
+            // 超时或已取消，忽略
+        }
+    }
+
+    private async Task DataMonitor(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(500, cancellationToken);
                 // 设置对象可能被反序列化为 null，先做防御。
                 var sharedInfo = Settings.EarthquakeInfo;
                 if (sharedInfo is null)
@@ -172,6 +231,11 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 _lastShownEventId = eventKey;
                 // 不阻塞监测循环：提醒显示期间仍需继续处理地震更新。
                 _ = ShowNotificationSafeAsync(pWaveArriveTime, localIntensity);
+            }
+            catch (OperationCanceledException)
+            {
+                // 插件停用，正常退出
+                break;
             }
             catch (Exception ex)
             {
@@ -365,9 +429,9 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         await ShowNotificationAsync(notice);
     }
 
-    public async Task EewMonitor()
+    public async Task EewMonitor(CancellationToken cancellationToken)
     {
-        while (true)
+        while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
@@ -379,18 +443,24 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                         ["version"] = "2",
                     }),
                 });
-                using var response = await HttpClient.PostAsync(MiuiUri, content);
+                using var response = await HttpClient.PostAsync(MiuiUri, content, cancellationToken);
                 response.EnsureSuccessStatusCode();
-                var json = await response.Content.ReadAsStringAsync();
+                var json = await response.Content.ReadAsStringAsync(cancellationToken);
                 var result = JsonSerializer.Deserialize<MiuiEarthquakeResponse>(json);
                 if (result?.Code != 0)
                 {
                     throw new InvalidOperationException($"MIUI API returned {result?.Code}: {result?.Description}");
                 }
 
-                var record = result.Data?.OrderByDescending(item => item.UpdateAt).FirstOrDefault();
+                // 取最近发生的地震（按发震时间排序），而不是最近更新的那条：
+                // 老地震的余震更新不会因此抢占新地震的显示。
+                // 同时跳过发震时间无效（为 0）的记录，避免显示 1970 年的时间。
+                var record = result.Data?
+                    .Where(item => item.EventId != 0 && item.StartAt > 0)
+                    .OrderByDescending(item => item.StartAt)
+                    .FirstOrDefault();
                 var earthquakeInfo = Settings.EarthquakeInfo;
-                if (record is not null && record.EventId != 0 && earthquakeInfo is not null)
+                if (record is not null && earthquakeInfo is not null)
                 {
                     var miuiKey = $"{record.EventId}:{record.Update}";
                     if (miuiKey != _lastMiuiKey)
@@ -405,12 +475,24 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 var serverInfo = $"上一次数据更新：{EarthquakeTime.Format(DateTime.Now)}";
                 Dispatcher.UIThread.Post(() => Settings.ServerInfo = serverInfo);
 
-                await Task.Delay(PollIntervalMs);
+                await Task.Delay(PollIntervalMs, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                // 插件停用，正常退出
+                break;
             }
             catch (Exception e)
             {
                 Debug.WriteLine($"获取地震预警数据失败: {e.Message}，将在 {ReconnectDelayMs / 1000} 秒后重试。");
-                await Task.Delay(ReconnectDelayMs);
+                try
+                {
+                    await Task.Delay(ReconnectDelayMs, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }
