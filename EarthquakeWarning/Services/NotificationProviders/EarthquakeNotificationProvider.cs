@@ -431,8 +431,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 {
                     IsScrollEnabled = Settings.IsScrollEnabled,
                 },
-                // 至少保留 1 秒，避免临近到达时出现负时长。
-                Duration = TimeSpan.FromSeconds(Math.Max(1.0, expectTime - 3.0)),
+                // 至少保留 1 秒，避免临近到达时出现负时长；
+                // 同时设上限：远距离地震的预计到达时间可能有几十分钟甚至更久
+                // （未设置坐标时距离可达上万公里），提示长期挂在屏幕上会挡住界面。
+                Duration = TimeSpan.FromSeconds(Math.Clamp(expectTime - 3.0, 1.0, 120.0)),
             }
 
         };
