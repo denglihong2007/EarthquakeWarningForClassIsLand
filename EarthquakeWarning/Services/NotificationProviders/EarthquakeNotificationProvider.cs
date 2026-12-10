@@ -229,6 +229,13 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
                 _showing = true;
                 _lastShownEventId = eventKey;
+
+                // 地震预警优先级最高，先把其它正在显示的提醒让开（issue #13）
+                if (Settings.IsPreemptEnabled)
+                {
+                    NotificationPreemptor.CancelAllNotifications();
+                }
+
                 // 不阻塞监测循环：提醒显示期间仍需继续处理地震更新。
                 _ = ShowNotificationSafeAsync(pWaveArriveTime, localIntensity);
             }
@@ -420,7 +427,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             MaskContent = mask,
             OverlayContent = new NotificationContent()
             {
-                Content = new EarthquakeNotificationProviderControl(earthquakeInfo, Settings.Latitude, Settings.Longitude),
+                Content = new EarthquakeNotificationProviderControl(earthquakeInfo, Settings.Latitude, Settings.Longitude)
+                {
+                    IsScrollEnabled = Settings.IsScrollEnabled,
+                },
                 // 至少保留 1 秒，避免临近到达时出现负时长。
                 Duration = TimeSpan.FromSeconds(Math.Max(1.0, expectTime - 3.0)),
             }

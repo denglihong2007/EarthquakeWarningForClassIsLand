@@ -17,6 +17,17 @@ public partial class EarthquakeNotificationSettings : ObservableRecipient
     private double _speechThreshold = 2.0;
     [ObservableProperty]
     private bool _isSoundEnabled = true;
+    /// <summary>
+    /// 预警提示内容超出可用宽度时是否滚动显示。
+    /// 关闭后改为等比缩小，始终完整显示但不滚动。
+    /// </summary>
+    [ObservableProperty]
+    private bool _isScrollEnabled = true;
+    /// <summary>
+    /// 预警触发时是否取消其它正在显示的提醒，让预警独占提示栏。
+    /// </summary>
+    [ObservableProperty]
+    private bool _isPreemptEnabled = true;
     [ObservableProperty]
     private string _info = "";
     [ObservableProperty]

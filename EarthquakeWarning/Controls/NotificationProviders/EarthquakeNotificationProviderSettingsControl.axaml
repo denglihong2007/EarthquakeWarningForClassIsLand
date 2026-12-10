@@ -124,6 +124,25 @@
                 </ui:SettingsExpanderItem>
             </ui:SettingsExpander>
 
+            <ui:SettingsExpander Header="提示内容显示"
+                                 Margin="0"
+                                 IconSource="Text"
+                                 Description="字号调大导致内容超出屏幕时，可滚动显示或等比缩小">
+                <ui:SettingsExpanderItem Content="超出时滚动显示"
+                                         Description="关闭后改为等比缩小，始终完整显示但不滚动">
+                    <ui:SettingsExpanderItem.Footer>
+                        <ToggleSwitch IsChecked="{Binding Settings.IsScrollEnabled}" />
+                    </ui:SettingsExpanderItem.Footer>
+                </ui:SettingsExpanderItem>
+
+                <ui:SettingsExpanderItem Content="挤掉其它提醒"
+                                         Description="预警触发时取消其它正在显示的提醒，让预警独占提示栏">
+                    <ui:SettingsExpanderItem.Footer>
+                        <ToggleSwitch IsChecked="{Binding Settings.IsPreemptEnabled}" />
+                    </ui:SettingsExpanderItem.Footer>
+                </ui:SettingsExpanderItem>
+            </ui:SettingsExpander>
+
             <ui:SettingsExpander Header="预警动作"
                                  Margin="0"
                                  IconSource="Code"

@@ -13,13 +13,21 @@
         <converters1:TimeSpanToTotalSecondsConverter x:Key="TimeSpanToTotalSecondsConverter" />
         <converters2:IntensityToColorConverter x:Key="IntensityToColorConverter" />
     </UserControl.Resources>
-    <!-- 提醒栏高度固定为 IslandContainerHeight，且父容器 ClipToBounds=True。
-         用户把字号调大后内容会超出可用宽度而被裁剪（见 issue #6），
-         这里用 ViewBox 等比缩小以保证所有信息都能显示，StretchDirection=DownOnly
-         保证正常字号下不会被放大。 -->
-    <Viewbox Stretch="Uniform" StretchDirection="DownOnly"
-             HorizontalAlignment="Center" VerticalAlignment="Center">
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="12" Margin="8,0">
+    <!-- 提醒栏高度固定（IslandContainerHeight）且父容器 ClipToBounds=True：
+         用户把字号调大后内容会超出可用宽度，末尾内容被直接裁掉（见 issue #6）。
+         这里把内容放进裁剪容器，超出时按设置滚动显示；需要时再按比例缩小，
+         保证任何字号与分辨率下都不会丢失信息。 -->
+    <Border x:Name="ScrollHost"
+            ClipToBounds="True"
+            Margin="6,0"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Center">
+        <StackPanel x:Name="ContentRow"
+                    Orientation="Horizontal"
+                    Spacing="12"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0%,0%">
             <TextBlock VerticalAlignment="Center">
                 <Run Text="预警第"/>
                 <Run Text="{Binding Updates, Mode=OneWay}"/>
@@ -46,6 +54,5 @@
                 <Run Text="秒到达"/>
             </TextBlock>
         </StackPanel>
-    </Viewbox>
+    </Border>
 </UserControl>
-
