@@ -11,10 +11,17 @@ internal static class EarthquakeSoundPlayer
 {
     private const string ResourceName = "EarthquakeWarning.Assets.ews.mp3";
 
+    /// <summary>
+    /// 瞬时失败后的冷却时间。音频设备被其它程序独占、默认输出设备切换等
+    /// 属于可恢复故障，不应让提示音永久失效。
+    /// </summary>
+    private static readonly TimeSpan RetryCooldown = TimeSpan.FromSeconds(5);
+
     private static readonly object SyncRoot = new();
     private static WaveOutEvent? _output;
     private static WaveStream? _reader;
-    private static bool _unavailable;
+    private static bool _resourceMissing;
+    private static DateTime _retryAfter = DateTime.MinValue;
 
     static EarthquakeSoundPlayer()
     {
@@ -31,7 +38,13 @@ internal static class EarthquakeSoundPlayer
     {
         lock (SyncRoot)
         {
-            if (_unavailable)
+            // 资源确实不存在时永久禁用；瞬时故障只冷却一段时间后允许重试
+            if (_resourceMissing)
+            {
+                return false;
+            }
+
+            if (DateTime.UtcNow < _retryAfter)
             {
                 return false;
             }
@@ -48,18 +61,24 @@ internal static class EarthquakeSoundPlayer
                 DisposeResources();
             }
 
+            Stream? stream = null;
+            StreamMediaFoundationReader? reader = null;
+            WaveOutEvent? output = null;
             try
             {
-                var stream = typeof(EarthquakeSoundPlayer).Assembly
+                stream = typeof(EarthquakeSoundPlayer).Assembly
                     .GetManifestResourceStream(ResourceName);
                 if (stream is null)
                 {
-                    throw new InvalidOperationException($"找不到内置提示音资源 {ResourceName}。");
+                    // 资源不存在属于不可恢复错误，永久禁用
+                    _resourceMissing = true;
+                    Debug.WriteLine($"[地震预警] 缺少内置提示音资源 {ResourceName}，提示音已禁用");
+                    return false;
                 }
 
                 // 嵌入资源是可寻址流，Media Foundation 可以直接解码其中的 MP3。
-                var reader = new StreamMediaFoundationReader(stream);
-                var output = new WaveOutEvent();
+                reader = new StreamMediaFoundationReader(stream);
+                output = new WaveOutEvent();
                 output.PlaybackStopped += OnPlaybackStopped;
                 output.Init(reader);
                 output.Play();
@@ -72,8 +91,14 @@ internal static class EarthquakeSoundPlayer
             catch (Exception ex)
             {
                 Debug.WriteLine($"[地震预警] 提示音播放失败: {ex}");
-                _unavailable = true;
+
+                // 局部变量尚未赋给静态字段，这里必须单独释放，否则音频设备句柄与内存流会泄漏
+                output?.Dispose();
+                reader?.Dispose();
+                stream?.Dispose();
+
                 DisposeResources();
+                _retryAfter = DateTime.UtcNow + RetryCooldown;
                 return false;
             }
         }

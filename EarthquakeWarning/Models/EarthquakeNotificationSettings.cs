@@ -46,4 +46,23 @@ public partial class EarthquakeNotificationSettings : ObservableRecipient
     [ObservableProperty]
     [property: JsonIgnore]
     private bool _isDrillMode;
+
+    /// <summary>
+    /// 预警演练使用的独立数据对象。
+    /// <para>
+    /// 演练数据必须与 <see cref="EarthquakeInfo"/> 完全隔离：若演练直接覆写共享对象，
+    /// 演练期间到达的真实地震会被演练数据覆盖，而数据源的去重键已推进，
+    /// 真实数据不会重发，导致真实预警被整条吞掉。
+    /// </para>
+    /// </summary>
+    [ObservableProperty]
+    [property: JsonIgnore]
+    private EarthquakeInfo? _drillInfo;
+
+    /// <summary>
+    /// 是否已设置所在位置。默认值 (0,0) 位于几内亚湾，
+    /// 未设置时本地烈度恒为 0，预警永远不会触发，必须明确提示用户。
+    /// </summary>
+    [JsonIgnore]
+    public bool HasValidLocation => Math.Abs(Latitude) > 0.0001 || Math.Abs(Longitude) > 0.0001;
 }

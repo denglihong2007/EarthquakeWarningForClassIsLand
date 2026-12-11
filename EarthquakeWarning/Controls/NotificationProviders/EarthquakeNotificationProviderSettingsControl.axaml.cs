@@ -4,7 +4,6 @@ using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Platforms.Abstraction;
 using EarthquakeWarning.Models;
 using System.Diagnostics;
-using System.Text.Json;
 
 namespace EarthquakeWarning.Controls.NotificationProviders;
 
@@ -17,20 +16,22 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
 
     private async void btnExample_Click(object sender, RoutedEventArgs e)
     {
-        EarthquakeInfo? buffer = null;
         // 每次演练使用独立事件 ID，确保能重新触发语音和音量增强。
         var drillEventId = $"example-event-{Guid.NewGuid():N}";
         btnExample.IsEnabled = false;
         try
         {
-            buffer = JsonSerializer.Deserialize<EarthquakeInfo>(JsonSerializer.Serialize(Settings.EarthquakeInfo));
+            // 演练数据写入独立对象，绝不触碰 Settings.EarthquakeInfo：
+            // 演练期间到达的真实地震若被演练数据覆盖，数据源不会重发，真实预警会被整条吞掉。
+            var drillInfo = new EarthquakeInfo();
+            Settings.DrillInfo = drillInfo;
             // 演练期间屏蔽真实预警动作，避免误执行关机等命令。
             Settings.IsDrillMode = true;
 
             DateTime startTime = DateTime.Now;
             for (int i = 0; i < 6; i++)
             {
-                Settings.EarthquakeInfo.UpdateFrom(new EarthquakeInfo
+                drillInfo.UpdateFrom(new EarthquakeInfo
                 {
                     Id = $"example-{i}",
                     EventId = drillEventId,
@@ -54,14 +55,9 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
         }
         finally
         {
-            // 只有当前仍是本次演练数据时才恢复；如果演练期间收到了真实预警，
-            // 恢复旧快照会覆盖掉真实数据，因此必须跳过。
-            var current = Settings.EarthquakeInfo;
-            if (buffer is not null && current is not null && current.EventId == drillEventId)
-            {
-                current.UpdateFrom(buffer);
-            }
+            // 真实数据自始至终没被碰过，直接结束演练即可，无需恢复快照
             Settings.IsDrillMode = false;
+            Settings.DrillInfo = null;
             btnExample.IsEnabled = true;
         }
     }

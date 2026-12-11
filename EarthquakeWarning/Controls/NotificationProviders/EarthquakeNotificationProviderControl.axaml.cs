@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Layout;
@@ -123,38 +124,66 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
             Children = { _fitScale, _scrollTransform },
         };
 
-        _valueTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromSeconds(0.5)
-        };
-        _valueTimer.Tick += (s, e) =>
-        {
-            PlaceName = earthquakeInfo.PlaceName;
-            Updates = earthquakeInfo.Updates;
-            Distance = (int)Math.Round(HuaniaEarthQuakeCalculator.GetDistance(Latitude, Longitude, earthquakeInfo.Latitude, earthquakeInfo.Longitude));
-            Magnitude = earthquakeInfo.Magnitude;
+        // 计时器只在控件挂载到可视化树期间运行。构造函数里启动的话，
+        // 控件若从未被挂载（通知创建失败、宿主丢弃）就会永久泄漏；
+        // 而只靠 DetachedFromVisualTree 停止又会让重新挂载的控件不再刷新。
+    }
 
-            OnPropertyChanged(nameof(PlaceName));
-            OnPropertyChanged(nameof(Updates));
-            OnPropertyChanged(nameof(Distance));
-            OnPropertyChanged(nameof(Magnitude));
-            OnPropertyChanged(nameof(Time));
-            OnPropertyChanged(nameof(LocalIntensity));
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
 
-            // 字号与位置可能随时变化，每次刷新后重新计算布局
-            UpdateLayoutMetrics();
-        };
+        if (_valueTimer is null)
+        {
+            _valueTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(0.5)
+            };
+            _valueTimer.Tick += (_, _) => RefreshValues();
+        }
+
+        if (_scrollTimer is null)
+        {
+            _scrollTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(33)
+            };
+            _scrollTimer.Tick += (_, _) => AdvanceScroll();
+        }
+
+        RefreshValues();
         _valueTimer.Start();
-
-        _scrollTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(33)
-        };
-        _scrollTimer.Tick += (s, e) => AdvanceScroll();
         _scrollTimer.Start();
+    }
 
-        // 提醒关闭后控件会离开可视化树，必须停止计时器，否则会一直持有控件造成泄漏。
-        DetachedFromVisualTree += (_, _) => StopTimers();
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        StopTimers();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void RefreshValues()
+    {
+        var info = EarthquakeInfo;
+        if (info is null)
+        {
+            return;
+        }
+
+        PlaceName = info.PlaceName;
+        Updates = info.Updates;
+        Distance = (int)Math.Round(HuaniaEarthQuakeCalculator.GetDistance(Latitude, Longitude, info.Latitude, info.Longitude));
+        Magnitude = info.Magnitude;
+
+        OnPropertyChanged(nameof(PlaceName));
+        OnPropertyChanged(nameof(Updates));
+        OnPropertyChanged(nameof(Distance));
+        OnPropertyChanged(nameof(Magnitude));
+        OnPropertyChanged(nameof(Time));
+        OnPropertyChanged(nameof(LocalIntensity));
+
+        // 字号与位置可能随时变化，每次刷新后重新计算布局
+        UpdateLayoutMetrics();
     }
 
     private void StopTimers()
@@ -243,6 +272,11 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
 
         _scrollTransform.X = _scrollOffset;
 
+        // 需要滚动时确保定时器在跑（上次因无需滚动而停表）
+        if (_overflowWidth > 0 && _scrollTimer is { IsEnabled: false })
+        {
+            _scrollTimer.Start();
+        }
     }
 
     /// <summary>
@@ -252,6 +286,8 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
     {
         if (_overflowWidth <= 0)
         {
+            // 不需要滚动时停表，避免 30Hz 定时器空转占用 UI 线程
+            _scrollTimer?.Stop();
             return;
         }
 

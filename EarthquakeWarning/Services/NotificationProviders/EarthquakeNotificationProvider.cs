@@ -24,7 +24,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private const int PollIntervalMs = 1000;
     private const int ReconnectDelayMs = 5000;
     private const int SpeechCountdownStartSeconds = 10;
-    private const int EarlySpeechStepSeconds = 2;
+    /// <summary>
+    /// 通知弹窗失败后的最大重试次数。超过后不再重试，避免宿主持续拒绝提醒时无限重试。
+    /// </summary>
+    private const int MaxShowRetries = 3;
     private static readonly TimeSpan SpeechPollInterval = TimeSpan.FromMilliseconds(100);
     private static readonly Uri MiuiUri = new("https://srv.sec.miui.com/earthquake/warning/records");
     private static readonly HttpClient HttpClient = new()
@@ -42,22 +45,36 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private string? _lastSpeechEventId;
     private string? _lastShownEventId;
     private string? _lastSoundEventId;
-    private CancellationTokenSource _countdownSpeechCts = new();
+    private CancellationTokenSource? _countdownSpeechCts;
+    private int _showFailures;
+    private bool _locationWarningShown;
 
     /// <summary>
     /// 监测循环由宿主服务管理，插件停用或重载时会真正停止，
     /// 避免构造函数里 Task.Run 留下的后台任务继续运行。
+    /// <para>
+    /// 基类的 StartAsync/StopAsync 不是虚方法，这里用显式接口实现接管
+    /// <see cref="IHostedService"/> 的接口槽位（实测宿主确实会调用到本实现），
+    /// 而不是用 <c>new</c> 隐藏基类成员——后者依赖隐式规则，不够明确。
+    /// </para>
     /// </summary>
-    public new async Task StartAsync(CancellationToken cancellationToken)
+    Task IHostedService.StartAsync(CancellationToken cancellationToken) => StartMonitoringAsync(cancellationToken);
+
+    Task IHostedService.StopAsync(CancellationToken cancellationToken) => StopMonitoringAsync(cancellationToken);
+
+    private async Task StartMonitoringAsync(CancellationToken cancellationToken)
     {
         await base.StartAsync(cancellationToken);
 
-        _monitorCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _dataMonitorTask = Task.Run(() => DataMonitor(_monitorCts.Token), _monitorCts.Token);
-        _eewMonitorTask = Task.Run(() => EewMonitor(_monitorCts.Token), _monitorCts.Token);
+        // 用局部变量持有令牌：Task.Run 的委托可能晚于 StopAsync 才被调度，
+        // 那时 _monitorCts 已被置空，读字段会抛 NullReferenceException 导致监测静默死亡。
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _monitorCts = cts;
+        _dataMonitorTask = Task.Run(() => DataMonitor(cts.Token), cts.Token);
+        _eewMonitorTask = Task.Run(() => EewMonitor(cts.Token), cts.Token);
     }
 
-    public new async Task StopAsync(CancellationToken cancellationToken)
+    private async Task StopMonitoringAsync(CancellationToken cancellationToken)
     {
         // 停止监测循环
         var cts = Interlocked.Exchange(ref _monitorCts, null);
@@ -66,11 +83,14 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             try
             {
                 await cts.CancelAsync();
-                cts.Dispose();
             }
             catch (ObjectDisposedException)
             {
                 // 已被释放，忽略
+            }
+            finally
+            {
+                cts.Dispose();
             }
         }
 
@@ -82,9 +102,35 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
         // 停止提示音与倒计时语音
         EarthquakeSoundPlayer.Stop();
-        _countdownSpeechCts.Cancel();
+        CancelCountdownSpeech(ref _countdownSpeechCts);
 
         await base.StopAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 取消并释放当前的倒计时语音。返回后 <see cref="_countdownSpeechCts"/> 已被替换，
+    /// 不会误取消之后新启动的倒计时。
+    /// </summary>
+    private static void CancelCountdownSpeech(ref CancellationTokenSource? slot)
+    {
+        var cts = Interlocked.Exchange(ref slot, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 已被释放，忽略
+        }
+        finally
+        {
+            cts.Dispose();
+        }
     }
 
     private static async Task WaitForTaskAsync(Task? task)
@@ -111,13 +157,30 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             try
             {
                 await Task.Delay(500, cancellationToken);
-                // 设置对象可能被反序列化为 null，先做防御。
-                var sharedInfo = Settings.EarthquakeInfo;
+                // 演练期间读取独立的演练数据对象，真实数据仍由数据源正常写入，
+                // 两者互不覆盖（演练不再能吞掉真实地震）。
+                var sharedInfo = Settings.IsDrillMode && Settings.DrillInfo is not null
+                    ? Settings.DrillInfo
+                    : Settings.EarthquakeInfo;
                 if (sharedInfo is null)
                 {
                     EarthquakeSoundPlayer.Stop();
                     continue;
                 }
+
+                // 未设置位置时烈度恒为 0，预警永远不会触发，必须明确告知用户而不是静默不工作。
+                if (!Settings.HasValidLocation)
+                {
+                    if (!_locationWarningShown)
+                    {
+                        _locationWarningShown = true;
+                        SetActionStatus("尚未设置所在位置，无法计算本地烈度，请在设置中填写经纬度");
+                    }
+                    EarthquakeSoundPlayer.Stop();
+                    continue;
+                }
+
+                _locationWarningShown = false;
 
                 // 后台线程读取共享数据时必须用快照，避免读到更新到一半的字段。
                 var obj = sharedInfo.Snapshot();
@@ -289,11 +352,11 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
     private void StartCountdownSpeech(DateTime arriveTime)
     {
-        // 取消并释放上一个倒计时，避免每收到一次预警就泄漏一个 CTS。
-        var previous = Interlocked.Exchange(ref _countdownSpeechCts, new CancellationTokenSource());
-        previous.Cancel();
-        previous.Dispose();
-        _ = SpeakCountdownAsync(arriveTime, _countdownSpeechCts.Token);
+        // 先换上新令牌再取消旧的，避免并发时取消到刚启动的新倒计时
+        var cts = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _countdownSpeechCts, cts);
+        CancelCountdownSpeech(ref previous);
+        _ = SpeakCountdownAsync(arriveTime, cts.Token);
     }
 
     private static async Task SpeakCountdownAsync(DateTime arriveTime, CancellationToken cancellationToken)
@@ -316,7 +379,17 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     break;
                 }
 
-                // 预警一开始就提高系统音量，并在整个倒计时期间保持，结束后恢复。
+                // 远距离地震的预计到达时间可能长达数十分钟。在此期间既不播报也不提高音量：
+                // 否则会满音量循环念上千个数字，真正的临震 10 秒反而被淹没。
+                if (remaining > SpeechCountdownStartSeconds)
+                {
+                    await Task.Delay(
+                        TimeSpan.FromSeconds(Math.Clamp(exactRemaining - SpeechCountdownStartSeconds, 0.2, 5)),
+                        cancellationToken);
+                    continue;
+                }
+
+                // 进入最后 10 秒才提高系统音量，结束后恢复。
                 if (!boostAttempted)
                 {
                     boostAttempted = true;
@@ -327,13 +400,8 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     }
                 }
 
-                var inFinalCountdown = remaining <= SpeechCountdownStartSeconds;
-
-                // 最后 10 秒逐秒播报；在此之前每 2 秒播报一次。
-                var shouldSpeak = inFinalCountdown
-                    ? remaining != lastSpoken
-                    : remaining % EarlySpeechStepSeconds == 0 && remaining != lastSpoken;
-                if (shouldSpeak)
+                // 最后 10 秒逐秒播报
+                if (remaining != lastSpoken)
                 {
                     if (!countdownStarted)
                     {
@@ -354,18 +422,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     lastSpoken = remaining;
                 }
 
-                TimeSpan delay;
-                if (inFinalCountdown)
-                {
-                    delay = SpeechPollInterval;
-                }
-                else
-                {
-                    // 最多休眠 1 秒，保证能踩到每个偶数秒；临近倒数时精确等待到 10 秒整。
-                    delay = TimeSpan.FromSeconds(Math.Clamp(exactRemaining - SpeechCountdownStartSeconds, 0.05, 1));
-                }
-
-                await Task.Delay(delay, cancellationToken);
+                await Task.Delay(SpeechPollInterval, cancellationToken);
             }
 
             if (volumeBoost is not null)
@@ -398,12 +455,22 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         {
             var expectTime = (arriveTime - DateTime.Now).TotalSeconds;
             await Dispatcher.UIThread.InvokeAsync(async () => await ShowNotificationAsync(expectTime, localIntensity));
+            _showFailures = 0;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"显示地震预警失败: {ex}");
             // 显示失败时不要占用去重标记，允许下一轮监测重试。
-            _lastShownEventId = null;
+            // 但重试次数要有上限：每轮都会新建一个通知控件，
+            // 宿主一直拒绝提醒时会无限重试并堆积控件。
+            if (++_showFailures <= MaxShowRetries)
+            {
+                _lastShownEventId = null;
+            }
+            else
+            {
+                SetActionStatus($"地震预警弹窗失败：{ex.Message}");
+            }
         }
         finally
         {
@@ -413,7 +480,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
     private async Task ShowNotificationAsync(double expectTime, double localIntensity)
     {
-        var earthquakeInfo = Settings.EarthquakeInfo;
+        // 与监测循环使用同一数据源：演练时展示演练数据，平时展示真实数据
+        var earthquakeInfo = Settings.IsDrillMode && Settings.DrillInfo is not null
+            ? Settings.DrillInfo
+            : Settings.EarthquakeInfo;
         if (earthquakeInfo is null)
         {
             return;
