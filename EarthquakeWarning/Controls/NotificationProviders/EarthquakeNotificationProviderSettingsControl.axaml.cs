@@ -73,8 +73,23 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
 
         try
         {
+            // 当前平台不支持定位时，位置服务是桩实现，会直接返回 (0,0) 而不报错。
+            // 若照单写入，用户坐标会变成几内亚湾，烈度恒为 0 导致预警永远不触发。
+            if (!PlatformServices.IsLocationSupported)
+            {
+                locationErrorInfoBar.IsOpen = true;
+                return;
+            }
+
             var location = await PlatformServices.LocationService.GetLocationAsync();
             if (location is null)
+            {
+                locationErrorInfoBar.IsOpen = true;
+                return;
+            }
+
+            // (0,0) 表示定位失败，写入后烈度恒为 0，等同于把预警功能关掉
+            if (location.Latitude == 0 && location.Longitude == 0)
             {
                 locationErrorInfoBar.IsOpen = true;
                 return;
