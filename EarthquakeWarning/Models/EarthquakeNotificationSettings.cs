@@ -24,7 +24,8 @@ public partial class EarthquakeNotificationSettings : ObservableRecipient
     [ObservableProperty]
     private bool _isScrollEnabled = true;
     /// <summary>
-    /// 预警触发时是否取消其它正在显示的提醒，让预警独占提示栏。
+    /// 预警触发时是否打断其它正在显示的提醒，让预警独占提示栏。
+    /// 对应 ClassIsland 主仓库的 #2048「希望加一个打断提醒功能」。
     /// </summary>
     [ObservableProperty]
     private bool _isPreemptEnabled = true;

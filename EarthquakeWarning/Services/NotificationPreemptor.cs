@@ -6,10 +6,11 @@ using System.Reflection;
 namespace EarthquakeWarning.Services;
 
 /// <summary>
-/// 用于取消当前正在显示的其他提醒。
+/// 用于打断当前正在显示的其它提醒。
 /// <para>
 /// ClassIsland 的 <c>INotificationHostService.CancelAllNotifications()</c> 目前是 internal 成员，
 /// 插件所在的程序集无法直接调用，因此这里通过反射调用；接口变动时自动跳过，不影响预警功能。
+/// 对应 ClassIsland 主仓库的 #2048「希望加一个打断提醒功能」。
 /// </para>
 /// </summary>
 internal static class NotificationPreemptor
