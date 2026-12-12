@@ -43,6 +43,14 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
         set { }
     }
 
+    /// <summary>
+    /// 供 XAML 运行时加载器使用的无参构造函数（设计器预览等场景）。
+    /// 实际预警弹窗由 <see cref="EarthquakeNotificationProvider"/> 传入实时数据构造。
+    /// </summary>
+    public EarthquakeNotificationProviderControl() : this(new EarthquakeInfo(), 0, 0)
+    {
+    }
+
     public EarthquakeNotificationProviderControl(EarthquakeInfo earthquakeInfo, double latitude,double longitude)
     {
         this.Latitude = latitude;
