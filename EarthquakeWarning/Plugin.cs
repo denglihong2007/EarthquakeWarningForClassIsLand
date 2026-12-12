@@ -12,7 +12,6 @@ namespace EarthquakeWarning
     [PluginEntrance]
     public class Plugin : PluginBase
     {
-        [STAThread]
         public override void Initialize(HostBuilderContext context, IServiceCollection services)
         {
             services.AddNotificationProvider<EarthquakeNotificationProvider, EarthquakeNotificationProviderSettingsControl>();

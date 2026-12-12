@@ -38,6 +38,12 @@ internal static class SystemVolumeBoost
 
     public static IDisposable? Acquire()
     {
+        // 目前只有 Windows 实现了系统音量控制；其他平台保持原音量。
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
         lock (SyncRoot)
         {
             if (_leaseCount == 0 && !TryBoost())

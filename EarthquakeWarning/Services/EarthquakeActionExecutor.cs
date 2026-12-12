@@ -8,24 +8,34 @@ internal static class EarthquakeActionExecutor
     {
         if (string.IsNullOrWhiteSpace(command))
         {
-            throw new InvalidOperationException("CMD 命令为空。");
+            throw new InvalidOperationException("命令为空。");
         }
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe",
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        startInfo.ArgumentList.Add("/d");
-        startInfo.ArgumentList.Add("/s");
-        startInfo.ArgumentList.Add("/c");
-        startInfo.ArgumentList.Add(command);
+
+        if (OperatingSystem.IsWindows())
+        {
+            startInfo.FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
+            startInfo.ArgumentList.Add("/d");
+            startInfo.ArgumentList.Add("/s");
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add(command);
+        }
+        else
+        {
+            startInfo.FileName = "/bin/sh";
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add(command);
+        }
 
         using var process = Process.Start(startInfo);
         if (process is null)
         {
-            throw new InvalidOperationException("无法启动 CMD 命令。");
+            throw new InvalidOperationException("无法启动命令。");
         }
     }
 }

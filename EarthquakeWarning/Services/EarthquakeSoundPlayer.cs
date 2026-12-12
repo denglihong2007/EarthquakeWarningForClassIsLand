@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using NAudio.Wave;
 
 namespace EarthquakeWarning.Services;
 
@@ -18,14 +17,14 @@ internal static class EarthquakeSoundPlayer
     private static readonly TimeSpan RetryCooldown = TimeSpan.FromSeconds(5);
 
     private static readonly object SyncRoot = new();
-    private static WaveOutEvent? _output;
-    private static WaveStream? _reader;
+    private static CancellationTokenSource? _playbackCts;
+    private static Task? _playbackTask;
     private static bool _resourceMissing;
     private static DateTime _retryAfter = DateTime.MinValue;
 
     static EarthquakeSoundPlayer()
     {
-        // 进程退出时如果仍在播放，尽量停止并释放音频设备。
+        // 进程退出时如果仍在播放，尽量停止播放。
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Stop();
     }
 
@@ -49,125 +48,69 @@ internal static class EarthquakeSoundPlayer
                 return false;
             }
 
-            if (_output is not null)
+            if (_playbackTask is { IsCompleted: false })
             {
-                if (_output.PlaybackState != PlaybackState.Stopped)
-                {
-                    // 正在播放，忽略重复请求
-                    return false;
-                }
-
-                // 上一次已经播完，先释放旧设备再重新开始
-                DisposeResources();
+                // 正在播放，忽略重复请求
+                return false;
             }
 
-            Stream? stream = null;
-            StreamMediaFoundationReader? reader = null;
-            WaveOutEvent? output = null;
-            try
+            if (!HostAudio.IsAvailable)
             {
-                stream = typeof(EarthquakeSoundPlayer).Assembly
-                    .GetManifestResourceStream(ResourceName);
-                if (stream is null)
-                {
-                    // 资源不存在属于不可恢复错误，永久禁用
-                    _resourceMissing = true;
-                    Debug.WriteLine($"[地震预警] 缺少内置提示音资源 {ResourceName}，提示音已禁用");
-                    return false;
-                }
-
-                // 嵌入资源是可寻址流，Media Foundation 可以直接解码其中的 MP3。
-                reader = new StreamMediaFoundationReader(stream);
-                output = new WaveOutEvent();
-                output.PlaybackStopped += OnPlaybackStopped;
-                output.Init(reader);
-                output.Play();
-
-                _reader = reader;
-                _output = output;
-                Debug.WriteLine("[地震预警] 提示音开始播放");
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[地震预警] 提示音播放失败: {ex}");
-
-                // 局部变量尚未赋给静态字段，这里必须单独释放，否则音频设备句柄与内存流会泄漏
-                output?.Dispose();
-                reader?.Dispose();
-                stream?.Dispose();
-
-                DisposeResources();
+                // 宿主没有音频服务时不要每 500ms 重试一次
                 _retryAfter = DateTime.UtcNow + RetryCooldown;
                 return false;
             }
+
+            var stream = typeof(EarthquakeSoundPlayer).Assembly
+                .GetManifestResourceStream(ResourceName);
+            if (stream is null)
+            {
+                // 资源不存在属于不可恢复错误，永久禁用
+                _resourceMissing = true;
+                Debug.WriteLine($"[地震预警] 缺少内置提示音资源 {ResourceName}，提示音已禁用");
+                return false;
+            }
+
+            var cts = new CancellationTokenSource();
+            var previous = _playbackCts;
+            _playbackCts = cts;
+            previous?.Dispose();
+
+            _playbackTask = HostAudio.PlayAsync(stream, 1.0f, cts.Token);
+            Debug.WriteLine("[地震预警] 提示音开始播放");
+            return true;
         }
     }
 
     /// <summary>
-    /// 停止播放并释放音频设备。可重复调用。
+    /// 停止播放提示音。可重复调用。
     /// </summary>
     public static void Stop()
     {
+        CancellationTokenSource? cts;
         lock (SyncRoot)
         {
-            if (_output is null)
-            {
-                return;
-            }
-
-            try
-            {
-                _output.Stop();
-                Debug.WriteLine("[地震预警] 提示音停止");
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[地震预警] 停止提示音失败: {ex.Message}");
-            }
-            finally
-            {
-                DisposeResources();
-            }
+            cts = _playbackCts;
+            _playbackCts = null;
         }
-    }
 
-    private static void OnPlaybackStopped(object? sender, StoppedEventArgs e)
-    {
-        if (sender is not WaveOutEvent output)
+        if (cts is null)
         {
             return;
         }
 
-        // 该回调运行在音频线程上，而 Stop() 可能正持有 SyncRoot 等待音频线程，
-        // 因此不能在回调里直接加锁，改为在线程池里异步清理。
-        ThreadPool.QueueUserWorkItem(_ => ReleaseIfCurrent(output));
-    }
-
-    private static void ReleaseIfCurrent(WaveOutEvent output)
-    {
-        lock (SyncRoot)
+        try
         {
-            if (!ReferenceEquals(_output, output))
-            {
-                return;
-            }
-
-            DisposeResources();
-            Debug.WriteLine("[地震预警] 提示音播放结束");
+            cts.Cancel();
+            Debug.WriteLine("[地震预警] 提示音停止");
         }
-    }
-
-    private static void DisposeResources()
-    {
-        if (_output is not null)
+        catch (ObjectDisposedException)
         {
-            _output.PlaybackStopped -= OnPlaybackStopped;
+            // 已被释放，忽略
         }
-
-        _output?.Dispose();
-        _reader?.Dispose();
-        _output = null;
-        _reader = null;
+        finally
+        {
+            cts.Dispose();
+        }
     }
 }

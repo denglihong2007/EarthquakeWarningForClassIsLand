@@ -90,11 +90,11 @@
                 </ui:SettingsExpander.Footer>
             </ui:SettingsExpander>
 
-            <ui:SettingsExpander Header="倒计时语音"
+            <ui:SettingsExpander Header="倒计时播报"
                                  Margin="0"
                                  IconSource="Volume"
-                                 Description="最后 10 秒逐秒播报剩余秒数，期间自动提高系统音量">
-                <ui:SettingsExpanderItem Content="启用语音播报">
+                                 Description="最后 10 秒逐秒播报剩余秒数；Windows 下期间自动提高系统音量">
+                <ui:SettingsExpanderItem Content="启用倒计时播报">
                     <ui:SettingsExpanderItem.Footer>
                         <ToggleSwitch IsChecked="{Binding Settings.IsSpeechEnabled}" />
                     </ui:SettingsExpanderItem.Footer>
@@ -116,7 +116,7 @@
             <ui:SettingsExpander Header="预警提示音"
                                  Margin="0"
                                  IconSource="Bell"
-                                 Description="预警触发时播放一次警报音，最后 10 秒自动停止（给语音播报让路）">
+                                 Description="预警触发时播放一次警报音，最后 10 秒自动停止（给倒计时播报让路）">
                 <ui:SettingsExpanderItem Content="启用提示音">
                     <ui:SettingsExpanderItem.Footer>
                         <ToggleSwitch IsChecked="{Binding Settings.IsSoundEnabled}" />
@@ -147,8 +147,8 @@
                                  Margin="0"
                                  IconSource="Code"
                                  Description="{Binding Settings.ActionStatus}">
-                <ui:SettingsExpanderItem Content="执行 CMD 命令"
-                                         Description="每个地震事件执行一次">
+                <ui:SettingsExpanderItem Content="执行命令"
+                                         Description="每个地震事件执行一次，由当前平台的 shell 执行">
                     <ui:SettingsExpanderItem.Footer>
                         <ToggleSwitch IsChecked="{Binding Settings.IsCommandEnabled}" />
                     </ui:SettingsExpanderItem.Footer>
@@ -159,7 +159,7 @@
                         <TextBox Width="260"
                                  Text="{Binding Settings.Command}"
                                  IsEnabled="{Binding Settings.IsCommandEnabled}"
-                                 Watermark="例如: shutdown /s /t 60" />
+                                 Watermark="例如: shutdown /s /t 60（Windows）" />
                     </ui:SettingsExpanderItem.Footer>
                 </ui:SettingsExpanderItem>
             </ui:SettingsExpander>
@@ -170,7 +170,7 @@
             <ui:SettingsExpander Header="预警演练"
                                  Margin="0"
                                  IconSource="Play"
-                                 Description="模拟一次地震预警，检查提醒和倒计时语音"
+                                 Description="模拟一次地震预警，检查提醒和倒计时播报"
                                  ActionIconSource="ChevronRight"
                                  IsClickEnabled="True"
                                  x:Name="btnExample"

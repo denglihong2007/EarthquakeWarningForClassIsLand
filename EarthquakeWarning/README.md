@@ -25,8 +25,9 @@
 ## ✨ 功能特性
 
 * **实时监测**：接入可靠数据源，秒级同步地震预警信息。
-* **现代 UI**：基于 FluentAvalonia 开发，完美融入 Windows 11 设计语言。
-* **自动倒计时播报**：使用 Windows 本地离线语音，可单独开关并设置播报阈值；最后 10 秒逐秒播报剩余秒数，期间自动提高系统音量，无需手动配置音效。
+* **跨平台**：目标框架为 net8.0，可在 Windows、macOS 和 Linux 上运行。
+* **现代 UI**：基于 FluentAvalonia 开发，融入 Fluent 设计语言。
+* **自动倒计时播报**：内置预渲染倒计时音频，三平台一致；可单独开关并设置播报阈值；最后 10 秒逐秒播报剩余秒数，Windows 下期间自动提高系统音量，无需手动配置音效。
 * **高度自定义**：支持自定义本地烈度阈值、地理位置等。
 
 ![Preview](https://raw.githubusercontent.com/denglihong2007/MyPhotoBed/refs/heads/master/a22e6600-8252-4f6c-9809-ea00c366c4ce.png)
