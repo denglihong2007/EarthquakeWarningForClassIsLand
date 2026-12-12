@@ -34,6 +34,11 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
     public int Updates { get; set; }
     public double Magnitude { get; set; }
 
+    /// <summary>
+    /// 内容超出可用宽度时是否滚动显示。为 false 时改为等比缩小以完整显示。
+    /// </summary>
+    public bool IsScrollEnabled { get; set; } = true;
+
     public string LocalIntensity
     {
         get
@@ -237,8 +242,18 @@ public partial class EarthquakeNotificationProviderControl : UserControl, INotif
             // 左对齐配合以左上角为原点的缩放/平移才能完整展示。
             ContentRow.HorizontalAlignment = HorizontalAlignment.Left;
 
-            // 滚动显示：保持字号，超出部分通过平移展示
-            _overflowWidth = scaledWidth - hostWidth;
+            if (IsScrollEnabled)
+            {
+                // 滚动显示：保持字号，超出部分通过平移展示
+                _overflowWidth = scaledWidth - hostWidth;
+            }
+            else
+            {
+                // 不滚动则缩小到刚好放得下
+                scale *= hostWidth / scaledWidth;
+                scaledWidth = hostWidth;
+                _overflowWidth = 0;
+            }
         }
         else
         {

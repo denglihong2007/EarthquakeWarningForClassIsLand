@@ -44,6 +44,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private string? _lastActionEventId;
     private string? _lastSpeechEventId;
     private string? _lastShownEventId;
+    private string? _lastSoundEventId;
     private CancellationTokenSource? _countdownSpeechCts;
     private int _showFailures;
     private bool _locationWarningShown;
@@ -99,7 +100,8 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         _dataMonitorTask = null;
         _eewMonitorTask = null;
 
-        // 停止倒计时语音
+        // 停止提示音与倒计时语音
+        EarthquakeSoundPlayer.Stop();
         CancelCountdownSpeech(ref _countdownSpeechCts);
 
         await base.StopAsync(cancellationToken);
@@ -162,6 +164,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     : Settings.EarthquakeInfo;
                 if (sharedInfo is null)
                 {
+                    EarthquakeSoundPlayer.Stop();
                     continue;
                 }
 
@@ -173,6 +176,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                         _locationWarningShown = true;
                         SetActionStatus("尚未设置所在位置，无法计算本地烈度，请在设置中填写经纬度");
                     }
+                    EarthquakeSoundPlayer.Stop();
                     continue;
                 }
 
@@ -182,12 +186,15 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 var obj = sharedInfo.Snapshot();
                 if (string.IsNullOrWhiteSpace(obj.Id))
                 {
+                    _lastSoundEventId = null;
+                    EarthquakeSoundPlayer.Stop();
                     continue;
                 }
 
                 // 时间无效时跳过本次循环，同时停止可能仍在播放的提示音。
                 if (!EarthquakeTime.TryParse(obj.ShockTime, out var shockTime))
                 {
+                    EarthquakeSoundPlayer.Stop();
                     continue;
                 }
 
@@ -207,11 +214,36 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 if (remainingSeconds <= 0)
                 {
                     // 地震波已经到达，停止提示音。
+                    EarthquakeSoundPlayer.Stop();
                     continue;
                 }
 
                 var speechShouldTrigger = Settings.IsSpeechEnabled && localIntensity > Settings.SpeechThreshold;
                 var notificationShouldTrigger = localIntensity > Settings.Threshold;
+
+                // 提示音跟随通知阈值，同一地震事件只响一次。
+                var soundKey = string.IsNullOrWhiteSpace(obj.EventId) ? obj.Id : obj.EventId;
+                if (!Settings.IsSoundEnabled)
+                {
+                    // 关闭提示音时清空去重标记，用户重新打开后当前事件还能再响一次。
+                    _lastSoundEventId = null;
+                    EarthquakeSoundPlayer.Stop();
+                }
+                else if (notificationShouldTrigger && soundKey != _lastSoundEventId)
+                {
+                    // 只有确实开始播放才记录去重状态，否则本次播放失败会让该事件永远响不了。
+                    if (EarthquakeSoundPlayer.Start())
+                    {
+                        _lastSoundEventId = soundKey;
+                    }
+                }
+
+                // 只有确实要播报语音时才需要为语音让路；否则提示音一直响到地震波到达。
+                var soundStopSeconds = speechShouldTrigger ? SpeechCountdownStartSeconds : 0.0;
+                if (remainingSeconds <= soundStopSeconds)
+                {
+                    EarthquakeSoundPlayer.Stop();
+                }
 
                 if (!speechShouldTrigger && !notificationShouldTrigger)
                 {
@@ -260,6 +292,12 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
                 _showing = true;
                 _lastShownEventId = eventKey;
+
+                // 地震预警优先级最高，先把其它正在显示的提醒让开（issue #13）
+                if (Settings.IsPreemptEnabled)
+                {
+                    NotificationPreemptor.CancelAllNotifications();
+                }
 
                 // 不阻塞监测循环：提醒显示期间仍需继续处理地震更新。
                 _ = ShowNotificationSafeAsync(pWaveArriveTime, localIntensity);
@@ -459,7 +497,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             MaskContent = mask,
             OverlayContent = new NotificationContent()
             {
-                Content = new EarthquakeNotificationProviderControl(earthquakeInfo, Settings.Latitude, Settings.Longitude),
+                Content = new EarthquakeNotificationProviderControl(earthquakeInfo, Settings.Latitude, Settings.Longitude)
+                {
+                    IsScrollEnabled = Settings.IsScrollEnabled,
+                },
                 // 至少保留 1 秒，避免临近到达时出现负时长；
                 // 同时设上限：远距离地震的预计到达时间可能有几十分钟甚至更久
                 // （未设置坐标时距离可达上万公里），提示长期挂在屏幕上会挡住界面。
