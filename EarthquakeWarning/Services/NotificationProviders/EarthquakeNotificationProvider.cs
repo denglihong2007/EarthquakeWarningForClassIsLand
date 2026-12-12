@@ -12,7 +12,6 @@ using EarthquakeWarning.Models;
 using EarthquakeWarning.Services;
 using Microsoft.Extensions.Hosting;
 using System.Diagnostics;
-using System.Globalization;
 using System.Text.Json;
 using System.Net.Http;
 
@@ -28,7 +27,6 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     /// 通知弹窗失败后的最大重试次数。超过后不再重试，避免宿主持续拒绝提醒时无限重试。
     /// </summary>
     private const int MaxShowRetries = 3;
-    private static readonly TimeSpan SpeechPollInterval = TimeSpan.FromMilliseconds(100);
     private static readonly Uri MiuiUri = new("https://srv.sec.miui.com/earthquake/warning/records");
     private static readonly HttpClient HttpClient = new()
     {
@@ -365,74 +363,29 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private static async Task SpeakCountdownAsync(DateTime arriveTime, CancellationToken cancellationToken)
     {
         IDisposable? volumeBoost = null;
-        var boostAttempted = false;
-        var countdownStarted = false;
-        var lastSpoken = int.MaxValue;
-
         try
         {
-            ISpeechService? speechService = null;
-
-            while (!cancellationToken.IsCancellationRequested)
+            // 远距离地震的预计到达时间可能长达数十分钟，先等到只剩最后 10 秒。
+            var wait = (arriveTime - DateTime.Now).TotalSeconds - SpeechCountdownStartSeconds;
+            if (wait > 0)
             {
-                var exactRemaining = (arriveTime - DateTime.Now).TotalSeconds;
-                var remaining = (int)Math.Ceiling(exactRemaining);
-                if (remaining <= 0)
-                {
-                    break;
-                }
-
-                // 远距离地震的预计到达时间可能长达数十分钟。在此期间既不播报也不提高音量：
-                // 否则会满音量循环念上千个数字，真正的临震 10 秒反而被淹没。
-                if (remaining > SpeechCountdownStartSeconds)
-                {
-                    await Task.Delay(
-                        TimeSpan.FromSeconds(Math.Clamp(exactRemaining - SpeechCountdownStartSeconds, 0.2, 5)),
-                        cancellationToken);
-                    continue;
-                }
-
-                // 进入最后 10 秒才提高系统音量，结束后恢复。
-                if (!boostAttempted)
-                {
-                    boostAttempted = true;
-                    volumeBoost = SystemVolumeBoost.Acquire();
-                    if (volumeBoost is null && OperatingSystem.IsWindows())
-                    {
-                        Debug.WriteLine("音量增强失败，继续使用当前音量");
-                    }
-                }
-
-                // 最后 10 秒逐秒播报
-                if (remaining != lastSpoken)
-                {
-                    if (!countdownStarted)
-                    {
-                        countdownStarted = true;
-                        // 播报期间让 ClassIsland 的语音队列让路，避免与倒计时重叠。
-                        speechService = IAppHost.TryGetService<ISpeechService>();
-                        speechService?.ClearSpeechQueue();
-                    }
-
-                    // 优先播放预渲染数字，三平台时序一致；音频不可用时退回 ClassIsland 语音服务。
-                    if (!CountdownAudio.TryPlay(remaining))
-                    {
-                        var text = remaining.ToString(CultureInfo.InvariantCulture);
-                        speechService ??= IAppHost.TryGetService<ISpeechService>();
-                        speechService?.EnqueueSpeechQueue(text);
-                    }
-
-                    lastSpoken = remaining;
-                }
-
-                await Task.Delay(SpeechPollInterval, cancellationToken);
+                await Task.Delay(TimeSpan.FromSeconds(wait), cancellationToken);
             }
 
-            if (volumeBoost is not null)
+            var remaining = (arriveTime - DateTime.Now).TotalSeconds;
+            if (remaining <= 0)
             {
-                // 留出最后一个数字的播放时间。
-                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+                return;
             }
+
+            // 进入最后 10 秒才提高系统音量，整段音频播完后恢复。
+            volumeBoost = SystemVolumeBoost.Acquire();
+
+            // 让宿主正在播报的语音给倒计时让路。
+            IAppHost.TryGetService<ISpeechService>()?.ClearSpeechQueue();
+
+            // 首次预警可能已经不足 10 秒，从当前数字开始播放，保持与到达时间对齐。
+            await CountdownAudio.PlayAsync(SpeechCountdownStartSeconds - remaining, cancellationToken);
         }
         catch (OperationCanceledException)
         {

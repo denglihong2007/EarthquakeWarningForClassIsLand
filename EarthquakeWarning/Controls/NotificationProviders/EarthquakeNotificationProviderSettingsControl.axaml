@@ -93,7 +93,7 @@
             <ui:SettingsExpander Header="倒计时播报"
                                  Margin="0"
                                  IconSource="Volume"
-                                 Description="最后 10 秒逐秒播报剩余秒数；Windows 下期间自动提高系统音量">
+                                 Description="最后 10 秒连续播报倒计时；Windows 下期间自动提高系统音量">
                 <ui:SettingsExpanderItem Content="启用倒计时播报">
                     <ui:SettingsExpanderItem.Footer>
                         <ToggleSwitch IsChecked="{Binding Settings.IsSpeechEnabled}" />
