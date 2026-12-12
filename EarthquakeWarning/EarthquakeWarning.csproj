@@ -16,11 +16,14 @@
 		<PackageReference Include="ClassIsland.PluginSdk" Version="2.0.0.1">
 			<ExcludeAssets>runtime</ExcludeAssets>
 		</PackageReference>
+		<PackageReference Include="NAudio.Core" Version="2.2.1" />
 		<PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+		<PackageReference Include="NAudio.WinMM" Version="2.2.1" />
 		<PackageReference Include="System.Speech" Version="8.0.0" />
 	</ItemGroup>
 
 	<ItemGroup>
+		<EmbeddedResource Include="Assets\ews.mp3" />
 		<None Update="manifest.yml">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</None>
