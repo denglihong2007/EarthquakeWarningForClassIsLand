@@ -13,32 +13,46 @@
         <converters1:TimeSpanToTotalSecondsConverter x:Key="TimeSpanToTotalSecondsConverter" />
         <converters2:IntensityToColorConverter x:Key="IntensityToColorConverter" />
     </UserControl.Resources>
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="20" Margin="20,0">
-        <TextBlock VerticalAlignment="Center">
-            <Run Text="预警第"/>
-            <Run Text="{Binding Updates, Mode=OneWay}"/>
-            <Run Text="报"/>
-        </TextBlock>
-        <TextBlock VerticalAlignment="Center">
-            <Run Text="{Binding PlaceName, Mode=OneWay}"/>
-            <Run Text="发生"/>
-            <Run Text="{Binding Magnitude, Mode=OneWay}"/>
-            <Run Text="级地震"/>
-        </TextBlock>
-        <TextBlock VerticalAlignment="Center">
-            <Run Text="震中距离"/>
-            <Run Text="{Binding Distance, Mode=OneWay}"/>
-            <Run Text="公里"/>
-        </TextBlock>
-        <TextBlock VerticalAlignment="Center">
-            <Run Text="本地烈度"/>
-            <Run Text="{Binding LocalIntensity}" FontWeight="Bold" FontSize="{DynamicResource MainWindowSecondaryFontSize}" Foreground="{Binding LocalIntensity, Converter={StaticResource IntensityToColorConverter}}"/>
-        </TextBlock>
-        <TextBlock VerticalAlignment="Center">
-            <Run Text="横波还有"/>
-            <Run Text="{Binding Time, Converter={StaticResource TimeSpanToTotalSecondsConverter}, Mode=OneWay}" FontSize="{DynamicResource MainWindowSecondaryFontSize}" FontWeight="Bold"/>
-            <Run Text="秒到达"/>
-        </TextBlock>
-    </StackPanel>
+    <!-- 提醒栏高度固定（IslandContainerHeight）且父容器 ClipToBounds=True：
+         用户把字号调大后内容会超出可用宽度，末尾内容被直接裁掉（见 issue #6）。
+         这里把内容放进裁剪容器，超出时按设置滚动显示；需要时再按比例缩小，
+         保证任何字号与分辨率下都不会丢失信息。 -->
+    <Border x:Name="ScrollHost"
+            ClipToBounds="True"
+            Margin="6,0"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Center">
+        <StackPanel x:Name="ContentRow"
+                    Orientation="Horizontal"
+                    Spacing="12"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0%,0%">
+            <TextBlock VerticalAlignment="Center">
+                <Run Text="预警第"/>
+                <Run Text="{Binding Updates, Mode=OneWay}"/>
+                <Run Text="报"/>
+            </TextBlock>
+            <TextBlock VerticalAlignment="Center">
+                <Run Text="{Binding PlaceName, Mode=OneWay}"/>
+                <Run Text="发生"/>
+                <Run Text="{Binding Magnitude, Mode=OneWay}"/>
+                <Run Text="级地震"/>
+            </TextBlock>
+            <TextBlock VerticalAlignment="Center">
+                <Run Text="震中距离"/>
+                <Run Text="{Binding Distance, Mode=OneWay}"/>
+                <Run Text="公里"/>
+            </TextBlock>
+            <TextBlock VerticalAlignment="Center">
+                <Run Text="本地烈度"/>
+                <Run Text="{Binding LocalIntensity}" FontWeight="Bold" FontSize="{DynamicResource MainWindowSecondaryFontSize}" Foreground="{Binding LocalIntensity, Converter={StaticResource IntensityToColorConverter}}"/>
+            </TextBlock>
+            <TextBlock VerticalAlignment="Center">
+                <Run Text="横波还有"/>
+                <Run Text="{Binding Time, Converter={StaticResource TimeSpanToTotalSecondsConverter}, Mode=OneWay}" FontSize="{DynamicResource MainWindowSecondaryFontSize}" FontWeight="Bold"/>
+                <Run Text="秒到达"/>
+            </TextBlock>
+        </StackPanel>
+    </Border>
 </UserControl>
-

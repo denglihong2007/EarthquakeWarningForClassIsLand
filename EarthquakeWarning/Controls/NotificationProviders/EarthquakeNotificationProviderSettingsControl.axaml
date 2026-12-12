@@ -72,7 +72,7 @@
             <ui:InfoBar x:Name="locationErrorInfoBar"
                         Margin="0"
                         Title="无法自动定位"
-                        Message="请确认系统位置服务已开启，并允许 ClassIsland 访问位置信息。"
+                        Message="请确认系统位置服务已开启，并允许 ClassIsland 访问位置信息。若当前系统不支持定位，请手动填写经纬度。"
                         Severity="Warning"
                         IsOpen="False"
                         IsClosable="True" />
@@ -93,7 +93,7 @@
             <ui:SettingsExpander Header="倒计时语音"
                                  Margin="0"
                                  IconSource="Volume"
-                                 Description="预警开始时自动提高系统音量；10 秒前每 2 秒播报一次，最后 10 秒逐秒播报">
+                                 Description="最后 10 秒逐秒播报剩余秒数，期间自动提高系统音量">
                 <ui:SettingsExpanderItem Content="启用语音播报">
                     <ui:SettingsExpanderItem.Footer>
                         <ToggleSwitch IsChecked="{Binding Settings.IsSpeechEnabled}" />

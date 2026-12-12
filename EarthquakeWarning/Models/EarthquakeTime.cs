@@ -18,14 +18,29 @@ public static class EarthquakeTime
         return value.ToString(StandardFormat, CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// 尝试解析地震预警时间。来自预警源的字符串可能为空或格式异常，
+    /// 调用方（尤其是绑定到 UI 的属性）应使用本方法而不是 <see cref="Parse"/>。
+    /// </summary>
+    public static bool TryParse(string? value, out DateTime result)
+    {
+        result = default;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        return DateTime.TryParseExact(
+            value,
+            SupportedFormats,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal,
+            out result);
+    }
+
     public static DateTime Parse(string value)
     {
-        if (DateTime.TryParseExact(
-                value,
-                SupportedFormats,
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal,
-                out var result))
+        if (TryParse(value, out var result))
         {
             return result;
         }
