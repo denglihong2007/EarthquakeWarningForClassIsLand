@@ -4,7 +4,6 @@ using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Platforms.Abstraction;
 using EarthquakeWarning.Models;
 using System.Diagnostics;
-using System.Text.Json;
 
 namespace EarthquakeWarning.Controls.NotificationProviders;
 
@@ -17,20 +16,22 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
 
     private async void btnExample_Click(object sender, RoutedEventArgs e)
     {
-        EarthquakeInfo? buffer = null;
+        // 每次演练使用独立事件 ID，确保能重新触发语音和音量增强。
+        var drillEventId = $"example-event-{Guid.NewGuid():N}";
         btnExample.IsEnabled = false;
         try
         {
-            buffer = JsonSerializer.Deserialize<EarthquakeInfo>(JsonSerializer.Serialize(Settings.EarthquakeInfo));
+            // 演练数据写入独立对象，绝不触碰 Settings.EarthquakeInfo：
+            // 演练期间到达的真实地震若被演练数据覆盖，数据源不会重发，真实预警会被整条吞掉。
+            var drillInfo = new EarthquakeInfo();
+            Settings.DrillInfo = drillInfo;
             // 演练期间屏蔽真实预警动作，避免误执行关机等命令。
             Settings.IsDrillMode = true;
 
             DateTime startTime = DateTime.Now;
-            // 每次演练使用独立事件 ID，确保能重新触发语音和音量增强。
-            var drillEventId = $"example-event-{Guid.NewGuid():N}";
             for (int i = 0; i < 6; i++)
             {
-                Settings.EarthquakeInfo.UpdateFrom(new EarthquakeInfo
+                drillInfo.UpdateFrom(new EarthquakeInfo
                 {
                     Id = $"example-{i}",
                     EventId = drillEventId,
@@ -54,11 +55,9 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
         }
         finally
         {
-            if (buffer is not null)
-            {
-                Settings.EarthquakeInfo.UpdateFrom(buffer);
-            }
+            // 真实数据自始至终没被碰过，直接结束演练即可，无需恢复快照
             Settings.IsDrillMode = false;
+            Settings.DrillInfo = null;
             btnExample.IsEnabled = true;
         }
     }
@@ -70,8 +69,23 @@ public partial class EarthquakeNotificationProviderSettingsControl : Notificatio
 
         try
         {
+            // 当前平台不支持定位时，位置服务是桩实现，会直接返回 (0,0) 而不报错。
+            // 若照单写入，用户坐标会变成几内亚湾，烈度恒为 0 导致预警永远不触发。
+            if (!PlatformServices.IsLocationSupported)
+            {
+                locationErrorInfoBar.IsOpen = true;
+                return;
+            }
+
             var location = await PlatformServices.LocationService.GetLocationAsync();
             if (location is null)
+            {
+                locationErrorInfoBar.IsOpen = true;
+                return;
+            }
+
+            // (0,0) 表示定位失败，写入后烈度恒为 0，等同于把预警功能关掉
+            if (location.Latitude == 0 && location.Longitude == 0)
             {
                 locationErrorInfoBar.IsOpen = true;
                 return;

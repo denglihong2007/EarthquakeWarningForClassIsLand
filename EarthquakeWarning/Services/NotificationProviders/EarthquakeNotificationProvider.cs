@@ -24,7 +24,6 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private const int PollIntervalMs = 1000;
     private const int ReconnectDelayMs = 5000;
     private const int SpeechCountdownStartSeconds = 10;
-    private const int EarlySpeechStepSeconds = 2;
     /// <summary>
     /// 通知弹窗失败后的最大重试次数。超过后不再重试，避免宿主持续拒绝提醒时无限重试。
     /// </summary>
@@ -47,6 +46,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     private string? _lastShownEventId;
     private CancellationTokenSource? _countdownSpeechCts;
     private int _showFailures;
+    private bool _locationWarningShown;
 
     /// <summary>
     /// 监测循环由宿主服务管理，插件停用或重载时会真正停止，
@@ -155,11 +155,28 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             try
             {
                 await Task.Delay(500, cancellationToken);
-                var sharedInfo = Settings.EarthquakeInfo;
+                // 演练期间读取独立的演练数据对象，真实数据仍由数据源正常写入，
+                // 两者互不覆盖（演练不再能吞掉真实地震）。
+                var sharedInfo = Settings.IsDrillMode && Settings.DrillInfo is not null
+                    ? Settings.DrillInfo
+                    : Settings.EarthquakeInfo;
                 if (sharedInfo is null)
                 {
                     continue;
                 }
+
+                // 未设置位置时烈度恒为 0，预警永远不会触发，必须明确告知用户而不是静默不工作。
+                if (!Settings.HasValidLocation)
+                {
+                    if (!_locationWarningShown)
+                    {
+                        _locationWarningShown = true;
+                        SetActionStatus("尚未设置所在位置，无法计算本地烈度，请在设置中填写经纬度");
+                    }
+                    continue;
+                }
+
+                _locationWarningShown = false;
 
                 // 后台线程读取共享数据时必须用快照，避免读到更新到一半的字段。
                 var obj = sharedInfo.Snapshot();
@@ -324,7 +341,17 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     break;
                 }
 
-                // 预警一开始就提高系统音量，并在整个倒计时期间保持，结束后恢复。
+                // 远距离地震的预计到达时间可能长达数十分钟。在此期间既不播报也不提高音量：
+                // 否则会满音量循环念上千个数字，真正的临震 10 秒反而被淹没。
+                if (remaining > SpeechCountdownStartSeconds)
+                {
+                    await Task.Delay(
+                        TimeSpan.FromSeconds(Math.Clamp(exactRemaining - SpeechCountdownStartSeconds, 0.2, 5)),
+                        cancellationToken);
+                    continue;
+                }
+
+                // 进入最后 10 秒才提高系统音量，结束后恢复。
                 if (!boostAttempted)
                 {
                     boostAttempted = true;
@@ -335,13 +362,8 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     }
                 }
 
-                var inFinalCountdown = remaining <= SpeechCountdownStartSeconds;
-
-                // 最后 10 秒逐秒播报；在此之前每 2 秒播报一次。
-                var shouldSpeak = inFinalCountdown
-                    ? remaining != lastSpoken
-                    : remaining % EarlySpeechStepSeconds == 0 && remaining != lastSpoken;
-                if (shouldSpeak)
+                // 最后 10 秒逐秒播报
+                if (remaining != lastSpoken)
                 {
                     if (!countdownStarted)
                     {
@@ -362,18 +384,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     lastSpoken = remaining;
                 }
 
-                TimeSpan delay;
-                if (inFinalCountdown)
-                {
-                    delay = SpeechPollInterval;
-                }
-                else
-                {
-                    // 最多休眠 1 秒，保证能踩到每个偶数秒；临近倒数时精确等待到 10 秒整。
-                    delay = TimeSpan.FromSeconds(Math.Clamp(exactRemaining - SpeechCountdownStartSeconds, 0.05, 1));
-                }
-
-                await Task.Delay(delay, cancellationToken);
+                await Task.Delay(SpeechPollInterval, cancellationToken);
             }
 
             if (volumeBoost is not null)
@@ -431,7 +442,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
     private async Task ShowNotificationAsync(double expectTime, double localIntensity)
     {
-        var earthquakeInfo = Settings.EarthquakeInfo;
+        // 与监测循环使用同一数据源：演练时展示演练数据，平时展示真实数据
+        var earthquakeInfo = Settings.IsDrillMode && Settings.DrillInfo is not null
+            ? Settings.DrillInfo
+            : Settings.EarthquakeInfo;
         if (earthquakeInfo is null)
         {
             return;
@@ -446,8 +460,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             OverlayContent = new NotificationContent()
             {
                 Content = new EarthquakeNotificationProviderControl(earthquakeInfo, Settings.Latitude, Settings.Longitude),
-                // 至少保留 1 秒，避免临近到达时出现负时长。
-                Duration = TimeSpan.FromSeconds(Math.Max(1.0, expectTime - 3.0)),
+                // 至少保留 1 秒，避免临近到达时出现负时长；
+                // 同时设上限：远距离地震的预计到达时间可能有几十分钟甚至更久
+                // （未设置坐标时距离可达上万公里），提示长期挂在屏幕上会挡住界面。
+                Duration = TimeSpan.FromSeconds(Math.Clamp(expectTime - 3.0, 1.0, 120.0)),
             }
 
         };
@@ -477,9 +493,15 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     throw new InvalidOperationException($"MIUI API returned {result?.Code}: {result?.Description}");
                 }
 
-                var record = result.Data?.OrderByDescending(item => item.UpdateAt).FirstOrDefault();
+                // 取最近发生的地震（按发震时间排序），而不是最近更新的那条：
+                // 老地震的余震更新不会因此抢占新地震的显示。
+                // 同时跳过发震时间无效（为 0）的记录，避免显示 1970 年的时间。
+                var record = result.Data?
+                    .Where(item => item.EventId != 0 && item.StartAt > 0)
+                    .OrderByDescending(item => item.StartAt)
+                    .FirstOrDefault();
                 var earthquakeInfo = Settings.EarthquakeInfo;
-                if (record is not null && record.EventId != 0 && earthquakeInfo is not null)
+                if (record is not null && earthquakeInfo is not null)
                 {
                     var miuiKey = $"{record.EventId}:{record.Update}";
                     if (miuiKey != _lastMiuiKey)
@@ -488,10 +510,11 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                         var info = record.ToEarthquakeInfo();
                         Dispatcher.UIThread.Post(() => earthquakeInfo.UpdateFrom(info));
                     }
-
-                    var serverInfo = $"上一次数据更新：{EarthquakeTime.Format(DateTime.Now)}";
-                    Dispatcher.UIThread.Post(() => Settings.ServerInfo = serverInfo);
                 }
+
+                // 无论当前有没有地震事件，只要请求成功就刷新服务状态时间。
+                var serverInfo = $"上一次数据更新：{EarthquakeTime.Format(DateTime.Now)}";
+                Dispatcher.UIThread.Post(() => Settings.ServerInfo = serverInfo);
 
                 await Task.Delay(PollIntervalMs, cancellationToken);
             }
