@@ -35,10 +35,31 @@ public sealed class MiuiEarthquakeRecord
             Longitude = Longitude,
             Depth = Depth,
             PlaceName = Epicenter ?? string.Empty,
-            ShockTime = EarthquakeTime.Format(DateTimeOffset.FromUnixTimeMilliseconds(StartAt).LocalDateTime),
-            UpdateTime = EarthquakeTime.Format(DateTimeOffset.FromUnixTimeMilliseconds(UpdateAt).LocalDateTime),
+            ShockTime = EarthquakeTime.Format(ToLocalTime(StartAt)),
+            UpdateTime = EarthquakeTime.Format(ToLocalTime(UpdateAt)),
             Magnitude = Magnitude,
         };
+    }
+
+    /// <summary>
+    /// 毫秒时间戳转本地时间。时间戳无效（0 或负数）时返回当前时间，
+    /// 避免界面出现 1970 年的时间导致倒计时计算异常。
+    /// </summary>
+    private static DateTime ToLocalTime(long unixMilliseconds)
+    {
+        if (unixMilliseconds <= 0)
+        {
+            return DateTime.Now;
+        }
+
+        try
+        {
+            return DateTimeOffset.FromUnixTimeMilliseconds(unixMilliseconds).LocalDateTime;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return DateTime.Now;
+        }
     }
 }
 
