@@ -44,6 +44,7 @@
 ## 🤝 致谢与版权
 
 * **代码授权**：本项目部分代码参考了 [kengwang/EarthQuakeWarning](https://github.com/kengwang/EarthQuakeWarning)，已获得相关授权。
+* **贡献者**：[ZRL4142142](https://github.com/ZRL4142142)：预警提示音、提示内容滚动显示与打断提醒的原始实现
 * **UI 框架**：[FluentAvalonia](https://github.com/amwx/FluentAvalonia)
 * **插件作者**：电排骨 (QQ: 2639367181)
 
