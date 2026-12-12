@@ -176,10 +176,6 @@ public static class HuaniaEarthQuakeCalculator
         {
             return SLOPE[i] * distance + INTERCEPT[i];
         }
-        if (Math.Abs(distance - fArr2[length]) < 0.0)
-        {
-            return fArr3[^1];
-        }
         while (i2 < length && distance >= fArr2[i2])
         {
             i2++;
@@ -206,8 +202,11 @@ public static class HuaniaEarthQuakeCalculator
 
         var a = firstRadLat - secondRadLat;
         var b = firstRadLng - secondRadLng;
-        var cal = 2 * Math.Asin(Math.Sqrt(Math.Pow(Math.Sin(a / 2), 2) + Math.Cos(firstRadLat)
-            * Math.Cos(secondRadLat) * Math.Pow(Math.Sin(b / 2), 2))) * EARTH_RADIUS;
+        // Haversine 的中间值理论上位于 [0, 1]，浮点误差可能略微越界，
+        // 直接对负数开方会产生 NaN，这里先夹紧到合法区间。
+        var sinHalf = Math.Pow(Math.Sin(a / 2), 2) + Math.Cos(firstRadLat)
+            * Math.Cos(secondRadLat) * Math.Pow(Math.Sin(b / 2), 2);
+        var cal = 2 * Math.Asin(Math.Sqrt(Math.Clamp(sinHalf, 0.0, 1.0))) * EARTH_RADIUS;
         var result = Math.Round(cal * 10000) / 10000;
         return result;
     }
