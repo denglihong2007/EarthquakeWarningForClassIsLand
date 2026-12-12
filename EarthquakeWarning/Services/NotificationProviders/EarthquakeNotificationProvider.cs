@@ -102,6 +102,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
         // 停止提示音与倒计时语音
         EarthquakeSoundPlayer.Stop();
+        CountdownAudio.Stop();
         CancelCountdownSpeech(ref _countdownSpeechCts);
 
         await base.StopAsync(cancellationToken);
@@ -326,12 +327,12 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
             try
             {
                 EarthquakeActionExecutor.ExecuteCommand(Settings.Command);
-                executedActions.Add("CMD 命令");
+                executedActions.Add("命令");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"执行地震预警 CMD 命令失败: {ex}");
-                errors.Add($"CMD：{ex.Message}");
+                Debug.WriteLine($"执行地震预警命令失败: {ex}");
+                errors.Add($"命令：{ex.Message}");
             }
         }
 
@@ -345,7 +346,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         }
         else
         {
-            SetActionStatus("未启用 CMD 命令");
+            SetActionStatus("未启用命令");
         }
 
         return Task.CompletedTask;
@@ -357,6 +358,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         var cts = new CancellationTokenSource();
         var previous = Interlocked.Exchange(ref _countdownSpeechCts, cts);
         CancelCountdownSpeech(ref previous);
+        CountdownAudio.Stop();
         _ = SpeakCountdownAsync(arriveTime, cts.Token);
     }
 
@@ -395,7 +397,7 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 {
                     boostAttempted = true;
                     volumeBoost = SystemVolumeBoost.Acquire();
-                    if (volumeBoost is null)
+                    if (volumeBoost is null && OperatingSystem.IsWindows())
                     {
                         Debug.WriteLine("音量增强失败，继续使用当前音量");
                     }
@@ -412,10 +414,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                         speechService?.ClearSpeechQueue();
                     }
 
-                    var text = remaining.ToString(CultureInfo.InvariantCulture);
-                    // 优先使用本地语音，避免在线语音服务的延迟；不可用时退回 ClassIsland 语音服务。
-                    if (!LocalSpeech.TrySpeak(text))
+                    // 优先播放预渲染数字，三平台时序一致；音频不可用时退回 ClassIsland 语音服务。
+                    if (!CountdownAudio.TryPlay(remaining))
                     {
+                        var text = remaining.ToString(CultureInfo.InvariantCulture);
                         speechService ??= IAppHost.TryGetService<ISpeechService>();
                         speechService?.EnqueueSpeechQueue(text);
                     }
