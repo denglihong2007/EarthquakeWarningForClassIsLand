@@ -76,10 +76,17 @@ internal static class EarthquakeSoundPlayer
             _playbackCts = cts;
             previous?.Dispose();
 
-            _playbackTask = HostAudio.PlayAsync(stream, 1.0f, cts.Token);
+            _playbackTask = PlayWithBoostAsync(stream, cts.Token);
             Debug.WriteLine("[地震预警] 提示音开始播放");
             return true;
         }
+    }
+
+    private static async Task PlayWithBoostAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        // 提示音同样需要让用户听清：Windows 下临时把系统音量拉到最大，播放结束或停止后恢复。
+        using var boost = SystemVolumeBoost.Acquire();
+        await HostAudio.PlayAsync(stream, 1.0f, cancellationToken);
     }
 
     /// <summary>

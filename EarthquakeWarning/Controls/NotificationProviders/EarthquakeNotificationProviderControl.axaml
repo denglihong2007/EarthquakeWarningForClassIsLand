@@ -19,12 +19,12 @@
          保证任何字号与分辨率下都不会丢失信息。 -->
     <Border x:Name="ScrollHost"
             ClipToBounds="True"
-            Margin="6,0"
+            Margin="16,0"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Center">
         <StackPanel x:Name="ContentRow"
                     Orientation="Horizontal"
-                    Spacing="12"
+                    Spacing="24"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     RenderTransformOrigin="0%,0%">

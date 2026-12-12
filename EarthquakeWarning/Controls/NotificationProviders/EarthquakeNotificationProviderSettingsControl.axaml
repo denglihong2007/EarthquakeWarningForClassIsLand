@@ -93,7 +93,7 @@
             <ui:SettingsExpander Header="倒计时播报"
                                  Margin="0"
                                  IconSource="Volume"
-                                 Description="最后 10 秒连续播报倒计时；Windows 下期间自动提高系统音量">
+                                 Description="最后 10 秒连续播报倒计时；Windows 下播放提示音和倒计时期间自动提高系统音量">
                 <ui:SettingsExpanderItem Content="启用倒计时播报">
                     <ui:SettingsExpanderItem.Footer>
                         <ToggleSwitch IsChecked="{Binding Settings.IsSpeechEnabled}" />
@@ -115,8 +115,8 @@
 
             <ui:SettingsExpander Header="预警提示音"
                                  Margin="0"
-                                 IconSource="Bell"
-                                 Description="预警触发时播放一次警报音，最后 10 秒自动停止（给倒计时播报让路）">
+                                 IconSource="{ci:FluentIconSource &#xE02B;}"
+                                 Description="预警触发时播放一次警报音，最后 10 秒自动停止（给倒计时播报让路）；Windows 下自动提高系统音量">
                 <ui:SettingsExpanderItem Content="启用提示音">
                     <ui:SettingsExpanderItem.Footer>
                         <ToggleSwitch IsChecked="{Binding Settings.IsSoundEnabled}" />
@@ -126,7 +126,7 @@
 
             <ui:SettingsExpander Header="提示内容显示"
                                  Margin="0"
-                                 IconSource="Text"
+                                 IconSource="Font"
                                  Description="字号调大导致内容超出屏幕时，可滚动显示或等比缩小">
                 <ui:SettingsExpanderItem Content="超出时滚动显示"
                                          Description="关闭后改为等比缩小，始终完整显示但不滚动">
