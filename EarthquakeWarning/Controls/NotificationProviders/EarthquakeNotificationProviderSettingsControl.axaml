@@ -164,6 +164,30 @@
                 </ui:SettingsExpanderItem>
             </ui:SettingsExpander>
 
+            <ui:SettingsExpander Header="后台数据获取"
+                                 Margin="0"
+                                 IconSource="CloudDownload"
+                                 Description="插件需要持续联网获取地震预警数据">
+                <ui:SettingsExpanderItem Content="启用后台获取"
+                                         Description="关闭后不再产生任何网络流量，同时也不会再收到预警">
+                    <ui:SettingsExpanderItem.Footer>
+                        <ToggleSwitch IsChecked="{Binding Settings.IsDataFetchEnabled}" />
+                    </ui:SettingsExpanderItem.Footer>
+                </ui:SettingsExpanderItem>
+
+                <ui:SettingsExpanderItem Content="空闲获取间隔"
+                                         Description="单位秒。地震进行中会自动切回 1 秒；间隔越大越省流量，代价是预警最坏情况下会晚这么多秒发出">
+                    <ui:SettingsExpanderItem.Footer>
+                        <NumericUpDown Width="150"
+                                       Value="{Binding Settings.DataFetchIntervalSeconds}"
+                                       Minimum="1" Maximum="300"
+                                       Increment="1"
+                                       FormatString="0"
+                                       IsEnabled="{Binding Settings.IsDataFetchEnabled}" />
+                    </ui:SettingsExpanderItem.Footer>
+                </ui:SettingsExpanderItem>
+            </ui:SettingsExpander>
+
             <TextBlock Text="调试与测试"
                        Theme="{StaticResource BodyStrongTextBlockStyle}"
                        Margin="2,12,0,4" />

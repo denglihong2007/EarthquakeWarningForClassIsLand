@@ -13,6 +13,7 @@ using EarthquakeWarning.Services;
 using Microsoft.Extensions.Hosting;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Net;
 using System.Net.Http;
 
 namespace EarthquakeWarning.Services.NotificationProviders;
@@ -20,15 +21,26 @@ namespace EarthquakeWarning.Services.NotificationProviders;
 [NotificationProviderInfo("B27C0AF3-C917-44DE-A61D-8010C3F3FB92", "地震预警", "\uEF5C", "在地震发生时，根据用户设置发出地震预警")]
 public class EarthquakeNotificationProvider : NotificationProviderBase<EarthquakeNotificationSettings>, IHostedService
 {
-    private const int PollIntervalMs = 1000;
     private const int ReconnectDelayMs = 5000;
     private const int SpeechCountdownStartSeconds = 10;
     /// <summary>
     /// 通知弹窗失败后的最大重试次数。超过后不再重试，避免宿主持续拒绝提醒时无限重试。
     /// </summary>
     private const int MaxShowRetries = 3;
+    /// <summary>
+    /// 最近这段时间内发震的地震视为"进行中"，期间按 <see cref="PollingPolicy.ActiveIntervalMs"/> 快速轮询。
+    /// </summary>
+    private static readonly TimeSpan ActiveEventWindow = TimeSpan.FromMinutes(10);
     private static readonly Uri MiuiUri = new("https://srv.sec.miui.com/earthquake/warning/records");
-    private static readonly HttpClient HttpClient = new()
+    /// <summary>
+    /// 必须显式开启 gzip 解压：默认的 <see cref="SocketsHttpHandler"/> 不会发送 Accept-Encoding，
+    /// 服务器会直接返回明文 JSON。该接口每次返回的是全部历史记录（实测约 340 KB），
+    /// 不压缩的话按 1 秒轮询就是每天近 30 GB 的流量；开启压缩后单次约 60 KB。
+    /// </summary>
+    private static readonly HttpClient HttpClient = new(new HttpClientHandler
+    {
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+    })
     {
         Timeout = TimeSpan.FromSeconds(10),
     };
@@ -39,6 +51,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
     private volatile bool _showing = false;
     private string? _lastMiuiKey;
+    /// <summary>
+    /// 最近一次收到的地震记录的发震时间（本地时间），用于判断地震是否仍在进行中。
+    /// </summary>
+    private DateTime? _lastRecordStartAt;
     private string? _lastActionEventId;
     private string? _lastSpeechEventId;
     private string? _lastShownEventId;
@@ -467,12 +483,82 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
         await ShowNotificationAsync(notice);
     }
 
+    /// <summary>
+    /// 计算下一次轮询的间隔：地震进行中用 1 秒，空闲时用用户设置的间隔。
+    /// </summary>
+    private int GetPollDelay()
+    {
+        return PollingPolicy.GetPollDelayMs(IsEventActive(), Settings.DataFetchIntervalSeconds);
+    }
+
+    /// <summary>
+    /// 判断当前是否处于"地震进行中"状态：
+    /// 近期发生过地震（数据源还在持续更新），或地震波尚未到达（远距离地震的预警窗口很长）。
+    /// </summary>
+    private bool IsEventActive()
+    {
+        var sharedInfo = Settings.IsDrillMode && Settings.DrillInfo is not null
+            ? Settings.DrillInfo
+            : Settings.EarthquakeInfo;
+        if (sharedInfo is null)
+        {
+            return false;
+        }
+
+        // 后台线程读取共享数据时必须用快照，避免读到更新到一半的字段。
+        var obj = sharedInfo.Snapshot();
+        if (string.IsNullOrWhiteSpace(obj.Id) || !EarthquakeTime.TryParse(obj.ShockTime, out var shockTime))
+        {
+            return false;
+        }
+
+        // 没设置经纬度时距离会被算成上万公里，"地震波还没到"会永远成立，
+        // 导致这类用户一直按 1 秒间隔轮询、白白吃满带宽，必须先排除。
+        if (!Settings.HasValidLocation)
+        {
+            return PollingPolicy.IsEventActive(_lastRecordStartAt, DateTime.Now, ActiveEventWindow, null);
+        }
+
+        double distance = HuaniaEarthQuakeCalculator.GetDistance(Settings.Latitude, Settings.Longitude, obj.Latitude, obj.Longitude);
+        double depthKm = obj.Depth is > 0 ? obj.Depth.Value : 10.0;
+        var waveArriveTime = shockTime.AddSeconds(HuaniaEarthQuakeCalculator.GetCountDownSeconds(depthKm, distance));
+
+        return PollingPolicy.IsEventActive(_lastRecordStartAt, DateTime.Now, ActiveEventWindow, waveArriveTime);
+    }
+
+    /// <summary>
+    /// 毫秒时间戳转本地时间，非法值返回 null。
+    /// </summary>
+    private static DateTime? ToLocalTime(long unixMilliseconds)
+    {
+        if (unixMilliseconds <= 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return DateTimeOffset.FromUnixTimeMilliseconds(unixMilliseconds).LocalDateTime;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
     public async Task EewMonitor(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
+                // 用户关闭后台获取后不再发出任何请求，只按空闲间隔检查一次开关是否被重新打开。
+                if (!Settings.IsDataFetchEnabled)
+                {
+                    await Task.Delay(PollingPolicy.GetPollDelayMs(false, Settings.DataFetchIntervalSeconds), cancellationToken);
+                    continue;
+                }
+
                 using var content = new FormUrlEncodedContent(new Dictionary<string, string>
                 {
                     ["version"] = "2",
@@ -483,8 +569,9 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 });
                 using var response = await HttpClient.PostAsync(MiuiUri, content, cancellationToken);
                 response.EnsureSuccessStatusCode();
-                var json = await response.Content.ReadAsStringAsync(cancellationToken);
-                var result = JsonSerializer.Deserialize<MiuiEarthquakeResponse>(json);
+                // 直接解析字节流，避免为这份约 340 KB 的 JSON 再额外分配一个同样大小的字符串。
+                var payload = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+                var result = JsonSerializer.Deserialize<MiuiEarthquakeResponse>(payload);
                 if (result?.Code != 0)
                 {
                     throw new InvalidOperationException($"MIUI API returned {result?.Code}: {result?.Description}");
@@ -498,14 +585,19 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                     .OrderByDescending(item => item.StartAt)
                     .FirstOrDefault();
                 var earthquakeInfo = Settings.EarthquakeInfo;
-                if (record is not null && earthquakeInfo is not null)
+                if (record is not null)
                 {
                     var miuiKey = $"{record.EventId}:{record.Update}";
                     if (miuiKey != _lastMiuiKey)
                     {
                         _lastMiuiKey = miuiKey;
-                        var info = record.ToEarthquakeInfo();
-                        Dispatcher.UIThread.Post(() => earthquakeInfo.UpdateFrom(info));
+                        // 记下发震时间，用于判断地震是否仍在进行中（进行中时改用 1 秒间隔跟踪更新）。
+                        _lastRecordStartAt = ToLocalTime(record.StartAt);
+                        if (earthquakeInfo is not null)
+                        {
+                            var info = record.ToEarthquakeInfo();
+                            Dispatcher.UIThread.Post(() => earthquakeInfo.UpdateFrom(info));
+                        }
                     }
                 }
 
@@ -513,7 +605,8 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
                 var serverInfo = $"上一次数据更新：{EarthquakeTime.Format(DateTime.Now)}";
                 Dispatcher.UIThread.Post(() => Settings.ServerInfo = serverInfo);
 
-                await Task.Delay(PollIntervalMs, cancellationToken);
+                // 地震进行中时保持 1 秒间隔；空闲时用用户设置的间隔，避免长期占满带宽。
+                await Task.Delay(GetPollDelay(), cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
