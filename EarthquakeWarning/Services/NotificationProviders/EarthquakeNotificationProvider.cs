@@ -13,6 +13,7 @@ using EarthquakeWarning.Services;
 using Microsoft.Extensions.Hosting;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Net;
 using System.Net.Http;
 
 namespace EarthquakeWarning.Services.NotificationProviders;
@@ -28,7 +29,10 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
     /// </summary>
     private const int MaxShowRetries = 3;
     private static readonly Uri MiuiUri = new("https://srv.sec.miui.com/earthquake/warning/records");
-    private static readonly HttpClient HttpClient = new()
+    private static readonly HttpClient HttpClient = new(new SocketsHttpHandler
+    {
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Brotli,
+    })
     {
         Timeout = TimeSpan.FromSeconds(10),
     };
@@ -492,10 +496,20 @@ public class EarthquakeNotificationProvider : NotificationProviderBase<Earthquak
 
                 // 取最近发生的地震（按发震时间排序），而不是最近更新的那条：
                 // 老地震的余震更新不会因此抢占新地震的显示。
+                // 每个事件先取最新一报（updateAt/update/id 降序），避免同一事件多条记录
+                // 发震时间或更新时间有差异/并列时选中旧的一报。
                 // 同时跳过发震时间无效（为 0）的记录，避免显示 1970 年的时间。
                 var record = result.Data?
                     .Where(item => item.EventId != 0 && item.StartAt > 0)
+                    .GroupBy(item => item.EventId)
+                    .Select(group => group
+                        .OrderByDescending(item => item.UpdateAt)
+                        .ThenByDescending(item => item.Update)
+                        .ThenByDescending(item => item.Id)
+                        .First())
                     .OrderByDescending(item => item.StartAt)
+                    .ThenByDescending(item => item.UpdateAt)
+                    .ThenByDescending(item => item.Id)
                     .FirstOrDefault();
                 var earthquakeInfo = Settings.EarthquakeInfo;
                 if (record is not null && earthquakeInfo is not null)
